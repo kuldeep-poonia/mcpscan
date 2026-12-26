@@ -5,6 +5,8 @@
 [![License: MIT](https://img.shields.io/github/license/kuldeep-poonia/mcpscan?style=flat-square&color=blue)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/kuldeep-poonia/mcpscan?style=flat-square&color=yellow)](https://github.com/kuldeep-poonia/mcpscan/stargazers)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-kuldeep-poonia-mcpscan-349b8897/badge.svg)](https://www.tensorblock.co/mcp/servers/github-kuldeep-poonia-mcpscan-349b8897)
+
 **Local-only Shadow MCP Server Discovery & Auth Audit Tool**
 
 MCPScan is a single-binary, offline, zero-telemetry CLI tool designed to discover and audit Model Context Protocol (MCP) servers across your private network (HTTP transports) and local AI developer tools (Stdio transports).
