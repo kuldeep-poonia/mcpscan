@@ -1,36 +1,26 @@
-# VHS Tape Configuration for MCPScan Demo Recording
-# Output settings
+# VHS Tape Configuration for MCPScan v1.3.0 Demo Recording
 Output mcpscan_demo.gif
-Output mcpscan_demo.mp4
 
-# Terminal window styling
-Set Shell "powershell"
+Set Shell "bash"
 Set FontSize 15
-Set Width 1280
-Set Height 680
+Set Width 1200
+Set Height 640
 Set Padding 20
 Set Theme "Catppuccin Mocha"
 Set WindowBar Colorful
 Set TypingSpeed 35ms
 
-# Step 1: Initial Intro
-Sleep 1s
-Type "# Discovering shadow & unauthenticated MCP servers across local cluster"
+Sleep 800ms
+Type "# Zero-flag shadow MCP, auth, and tool poisoning audit"
+Enter
 Sleep 600ms
+
+Type "mcpscan"
+Sleep 500ms
 Enter
-Sleep 1s
+Sleep 5s
 
-# Step 2: Run MCPScan against the 3 microservices
-Type "mcpscan scan --local --ports 8000,8001,8002 --include-stdio"
-Sleep 1s
+Type "mcpscan scan --local --format sarif | jq '.runs[0].results | length'"
+Sleep 500ms
 Enter
-
-# Step 3: Let scan execute and table render
-Sleep 6s
-
-# Step 4: Show detailed JSON inspection for CI/DevSecOps
-Type "mcpscan report --format json | jq '.discovered_http_servers[] | {endpoint: .ip_port, auth: .auth_status, risk: .risk_level, flagged_params: .dangerous_parameters}'"
-Sleep 1s
-Enter
-
-Sleep 8s
+Sleep 4s

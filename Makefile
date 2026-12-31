@@ -26,4 +26,4 @@ cross-build:
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o $(DIST_DIR)/mcpscan-windows-amd64.exe main.go
 
 checksums: cross-build
-	go run scratch/gen_checksums.go
+	cd $(DIST_DIR) && (sha256sum mcpscan-* > SHA256SUMS.txt 2>/dev/null || shasum -a 256 mcpscan-* > SHA256SUMS.txt)

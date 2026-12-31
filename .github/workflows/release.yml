@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run test suite
+        run: go test -race -count=1 ./...
+
+      - name: Cross-compile release binaries
+        run: |
+          mkdir -p dist
+          GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o dist/mcpscan-linux-amd64 main.go
+          GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o dist/mcpscan-darwin-amd64 main.go
+          GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o dist/mcpscan-darwin-arm64 main.go
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o dist/mcpscan-windows-amd64.exe main.go
+          cd dist && sha256sum mcpscan-* > SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/mcpscan-linux-amd64
+            dist/mcpscan-darwin-amd64
+            dist/mcpscan-darwin-arm64
+            dist/mcpscan-windows-amd64.exe
+            dist/SHA256SUMS.txt
