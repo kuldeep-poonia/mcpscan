@@ -8,15 +8,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/kuldeep-poonia/mcpscan/internal/detector"
 	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // Maximum response body size (1MB) to defend against memory exhaustion bombs.
 const maxResponseBodySize = 1024 * 1024
+
+const maxAuthConcurrency = 50
 
 // Checker performs unauthenticated probe requests against detected MCP servers.
 type Checker struct {
@@ -45,15 +51,13 @@ func NewChecker(timeout time.Duration) *Checker {
 	}
 }
 
-// CheckAuth performs exactly ONE unauthenticated probe request to determine authentication status.
-// Hard constraint: Must NEVER retry, brute-force, or send multiple requests.
+// CheckAuth performs exactly one unauthenticated probe request to determine authentication status.
+// Hard constraint: must never retry, brute-force, or send multiple requests.
 func (c *Checker) CheckAuth(ctx context.Context, server types.DiscoveredServer) (types.DiscoveredServer, error) {
-	// Default initial state
 	server.AuthStatus = types.AuthUnknown
 	server.AuthConfidence = types.AuthConfidenceLow
 	server.RiskLevel = types.RiskMedium
 
-	// If server required auth on initialize handshake itself -> unverifiable_protected
 	if server.MCPConfidence == types.ConfidenceUnverifiableProtected {
 		server.AuthStatus = types.AuthProtected
 		server.AuthConfidence = types.AuthConfidenceMedium
@@ -61,7 +65,6 @@ func (c *Checker) CheckAuth(ctx context.Context, server types.DiscoveredServer) 
 		return server, nil
 	}
 
-	// If service is not an MCP server (ConfidenceNone), skip probe
 	if server.MCPConfidence == types.ConfidenceNone {
 		server.RiskLevel = types.RiskLow
 		return server, nil
@@ -71,9 +74,17 @@ func (c *Checker) CheckAuth(ctx context.Context, server types.DiscoveredServer) 
 	if server.TransportSecurity == types.TransportSecurityHTTPS {
 		scheme = "https"
 	}
-	url := fmt.Sprintf("%s://%s:%d/", scheme, server.IP, server.Port)
 
-	// Single probe payload: low-privilege informational request (`tools/list`)
+	path := server.EndpointPath
+	if path == "" {
+		path = "/"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+
+	url := fmt.Sprintf("%s://%s%s", scheme, net.JoinHostPort(server.IP, strconv.Itoa(server.Port)), path)
+
 	probeReq := map[string]interface{}{
 		"jsonrpc": "2.0",
 		"id":      99,
@@ -94,35 +105,31 @@ func (c *Checker) CheckAuth(ctx context.Context, server types.DiscoveredServer) 
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "github.com/kuldeep-poonia/mcpscan/1.0.0")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("User-Agent", "mcpscan/1.3.0")
 
-	// Execute EXACTLY ONE unauthenticated HTTP request
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		// Network error / timeout -> AuthUnknown (Low confidence)
 		return server, nil
 	}
 	defer resp.Body.Close()
 
-	// Evaluate HTTP Response Status Code
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		// 401/403 -> PROTECTED (High confidence)
 		server.AuthStatus = types.AuthProtected
 		server.AuthConfidence = types.AuthConfidenceHigh
 		server.RiskLevel = types.RiskLow
 		return server, nil
 
 	case http.StatusOK:
-		// Read body with limit
 		limitedReader := io.LimitReader(resp.Body, maxResponseBodySize)
 		bodyBytes, readErr := io.ReadAll(limitedReader)
 		if readErr != nil {
 			return server, nil
 		}
 
-		// Verify response is valid JSON-RPC
+		bodyBytes = detector.ExtractJSONRPCBody(bodyBytes, resp.Header.Get("Content-Type"))
+
 		var rpcResp struct {
 			JSONRPC string          `json:"jsonrpc"`
 			ID      interface{}     `json:"id"`
@@ -131,35 +138,45 @@ func (c *Checker) CheckAuth(ctx context.Context, server types.DiscoveredServer) 
 		}
 
 		if json.Unmarshal(bodyBytes, &rpcResp) == nil && rpcResp.JSONRPC == "2.0" {
-			// 200 OK + valid JSON-RPC -> UNPROTECTED (High confidence)
-			server.AuthStatus = types.AuthUnprotected
-			server.AuthConfidence = types.AuthConfidenceHigh
-			server.RiskLevel = types.RiskHigh
-			return server, nil
+			if len(bytes.TrimSpace(rpcResp.Error)) > 0 && string(bytes.TrimSpace(rpcResp.Error)) != "null" {
+				server.AuthStatus = types.AuthProtected
+				server.AuthConfidence = types.AuthConfidenceMedium
+				server.RiskLevel = types.RiskLow
+				return server, nil
+			}
+			if len(bytes.TrimSpace(rpcResp.Result)) > 0 && string(bytes.TrimSpace(rpcResp.Result)) != "null" {
+				server.AuthStatus = types.AuthUnprotected
+				server.AuthConfidence = types.AuthConfidenceHigh
+				server.RiskLevel = types.RiskHigh
+				return server, nil
+			}
 		}
 
-		// 200 OK but malformed body -> AuthUnknown
 		return server, nil
 
 	default:
-		// Any other status code (e.g. 500, 404) -> AuthUnknown
 		return server, nil
 	}
 }
 
-// CheckAuthBatch executes auth checking concurrently over a list of discovered servers while maintaining single-request discipline.
+// CheckAuthBatch executes auth checking concurrently over discovered servers with bounded parallelism.
 func (c *Checker) CheckAuthBatch(ctx context.Context, servers []types.DiscoveredServer) ([]types.DiscoveredServer, error) {
 	if len(servers) == 0 {
 		return []types.DiscoveredServer{}, nil
 	}
 
 	results := make([]types.DiscoveredServer, len(servers))
+	sem := make(chan struct{}, maxAuthConcurrency)
 	var wg sync.WaitGroup
 
 	for i, srv := range servers {
+		sem <- struct{}{}
 		wg.Add(1)
 		go func(idx int, target types.DiscoveredServer) {
-			defer wg.Done()
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
 			res, _ := c.CheckAuth(ctx, target)
 			results[idx] = res
 		}(i, srv)
