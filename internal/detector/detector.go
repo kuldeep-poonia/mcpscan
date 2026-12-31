@@ -1,7 +1,8 @@
-// Package detector implements the 3-layer verification strategy to identify genuine HTTP MCP servers and parameter safety heuristics.
+// Package detector implements multi-layer verification to identify HTTP MCP servers, dangerous parameter shapes, and tool poisoning.
 package detector
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -10,8 +11,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +24,11 @@ import (
 
 // Maximum response body size (1MB) to defend against memory exhaustion bombs.
 const maxResponseBodySize = 1024 * 1024
+
+const maxDetectConcurrency = 50
+
+// candidatePaths lists HTTP endpoints commonly used by MCP Streamable HTTP and legacy SSE servers.
+var candidatePaths = []string{"/", "/mcp", "/sse"}
 
 // HighRiskExactTerms contains exact parameter names that represent direct system access.
 var HighRiskExactTerms = map[string]bool{
@@ -91,17 +99,14 @@ func isDangerousParameterName(name string) bool {
 		return false
 	}
 
-	// 1. Check safe deny-list
 	if SafeParameterDenyList[norm] {
 		return false
 	}
 
-	// 2. Check exact match
 	if HighRiskExactTerms[norm] {
 		return true
 	}
 
-	// 3. Tokenize delimiters (_, -, .)
 	var tokens []string
 	var current strings.Builder
 	for _, r := range norm {
@@ -141,17 +146,14 @@ func isUnconstrainedString(prop map[string]interface{}) (bool, string) {
 		return true, "any"
 	}
 
-	// 1. If enum is present and non-empty -> constrained -> safe
 	if enumRaw, hasEnum := prop["enum"]; hasEnum && enumRaw != nil {
 		if enumList, ok := enumRaw.([]interface{}); ok && len(enumList) > 0 {
 			return false, ""
 		}
 	}
 
-	// 2. Inspect type field
 	typeRaw, hasType := prop["type"]
 	if !hasType || typeRaw == nil {
-		// Missing type -> unconstrained any type accepted
 		return true, "any"
 	}
 
@@ -183,7 +185,7 @@ func isUnconstrainedString(prop map[string]interface{}) (bool, string) {
 	}
 }
 
-// MCPToolsListResult represents the JSON result payload of a `tools/list` response.
+// MCPToolsListResult represents the JSON result payload of a tools/list response.
 type MCPToolsListResult struct {
 	Tools []struct {
 		Name        string                 `json:"name"`
@@ -257,7 +259,6 @@ func computeToolDefinitionHash(respBody []byte) string {
 		return ""
 	}
 
-	// Sort tools by Name ascending to eliminate arbitrary server-side ordering differences
 	tools := make([]struct {
 		Name        string                 `json:"name"`
 		Description string                 `json:"description"`
@@ -276,6 +277,31 @@ func computeToolDefinitionHash(respBody []byte) string {
 
 	hash := sha256.Sum256(canonicalBytes)
 	return hex.EncodeToString(hash[:])
+}
+
+// ExtractJSONRPCBody unwraps a JSON-RPC payload from either raw JSON or SSE event-stream data frames.
+func ExtractJSONRPCBody(body []byte, contentType string) []byte {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return body
+	}
+	if !strings.Contains(strings.ToLower(contentType), "text/event-stream") && !bytes.HasPrefix(trimmed, []byte("event:")) && !bytes.HasPrefix(trimmed, []byte("data:")) {
+		return body
+	}
+
+	scanner := bufio.NewScanner(bytes.NewReader(trimmed))
+	scanner.Buffer(make([]byte, 0, 64*1024), maxResponseBodySize)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload != "" && json.Valid([]byte(payload)) {
+			return []byte(payload)
+		}
+	}
+	return body
 }
 
 // JSONRPCRequest represents a standard JSON-RPC 2.0 request payload.
@@ -301,7 +327,7 @@ type JSONRPCError struct {
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
-// MCPInitializeResult represents the result payload of an MCP `initialize` request.
+// MCPInitializeResult represents the result payload of an MCP initialize request.
 type MCPInitializeResult struct {
 	ProtocolVersion string                 `json:"protocolVersion"`
 	Capabilities    map[string]interface{} `json:"capabilities"`
@@ -349,33 +375,43 @@ func (e *HandshakeAuthError) Error() string {
 	return fmt.Sprintf("handshake auth required: HTTP %d", e.StatusCode)
 }
 
-func (d *Detector) probeScheme(ctx context.Context, scheme, ip string, port int) ([]byte, *HandshakeAuthError, error) {
-	url := fmt.Sprintf("%s://%s:%d/", scheme, ip, port)
+func buildEndpointURL(scheme, ip string, port int, path string) string {
+	if path == "" {
+		path = "/"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return fmt.Sprintf("%s://%s%s", scheme, net.JoinHostPort(ip, strconv.Itoa(port)), path)
+}
+
+func (d *Detector) probeEndpoint(ctx context.Context, scheme, ip string, port int, path string) ([]byte, string, *HandshakeAuthError, error) {
+	url := buildEndpointURL(scheme, ip, port, path)
 	initReq := JSONRPCRequest{
 		JSONRPC: "2.0",
 		ID:      1,
 		Method:  "initialize",
 		Params: map[string]interface{}{
-			"protocolVersion": "2024-11-05",
+			"protocolVersion": "2025-03-26",
 			"capabilities":    map[string]interface{}{},
 			"clientInfo": map[string]string{
 				"name":    "mcpscan",
-				"version": "1.0.0",
+				"version": "1.3.0",
 			},
 		},
 	}
 
-	respBody, err := d.sendJSONRPC(ctx, url, initReq)
+	respBody, sessionID, err := d.sendJSONRPC(ctx, url, initReq, "")
 	if err != nil {
 		if authErr, ok := err.(*HandshakeAuthError); ok {
-			return nil, authErr, nil
+			return nil, "", authErr, nil
 		}
-		return nil, nil, err
+		return nil, "", nil, err
 	}
-	return respBody, nil, nil
+	return respBody, sessionID, nil, nil
 }
 
-// DetectPort evaluates a single open port using the 3-layer verification strategy.
+// DetectPort evaluates a single open port across HTTP and HTTPS schemes and common MCP paths.
 func (d *Detector) DetectPort(ctx context.Context, target types.OpenPort) (types.DiscoveredServer, error) {
 	srv := types.DiscoveredServer{
 		IP:                target.IP,
@@ -399,106 +435,113 @@ func (d *Detector) DetectPort(ctx context.Context, target types.OpenPort) (types
 	}
 
 	for _, s := range schemes {
-		respBody, authErr, err := d.probeScheme(ctx, s.scheme, target.IP, target.Port)
-		if authErr != nil {
-			hasWWWAuth := authErr.Header.Get("WWW-Authenticate") != ""
-			cType := strings.ToLower(authErr.Header.Get("Content-Type"))
-			isJSONType := strings.Contains(cType, "application/json")
+		for _, path := range candidatePaths {
+			respBody, sessionID, authErr, err := d.probeEndpoint(ctx, s.scheme, target.IP, target.Port, path)
+			if authErr != nil {
+				hasWWWAuth := authErr.Header.Get("WWW-Authenticate") != ""
+				cType := strings.ToLower(authErr.Header.Get("Content-Type"))
+				isJSONType := strings.Contains(cType, "application/json")
 
-			trimmedBody := strings.TrimSpace(string(authErr.Body))
-			isJSONBody := (strings.HasPrefix(trimmedBody, "{") || strings.HasPrefix(trimmedBody, "[")) && json.Valid(authErr.Body)
-			isHTMLBody := strings.HasPrefix(strings.ToLower(trimmedBody), "<html") || strings.HasPrefix(strings.ToLower(trimmedBody), "<!doctype html")
+				trimmedBody := strings.TrimSpace(string(authErr.Body))
+				isJSONBody := (strings.HasPrefix(trimmedBody, "{") || strings.HasPrefix(trimmedBody, "[")) && json.Valid(authErr.Body)
+				isHTMLBody := strings.HasPrefix(strings.ToLower(trimmedBody), "<html") || strings.HasPrefix(strings.ToLower(trimmedBody), "<!doctype html")
 
-			// Positive signal: WWW-Authenticate header present OR response body is JSON-shaped
-			if (hasWWWAuth || isJSONType || isJSONBody) && !isHTMLBody {
-				srv.MCPConfidence = types.ConfidenceUnverifiableProtected
-				srv.TransportSecurity = s.security
-				return srv, nil
+				if (hasWWWAuth || isJSONType || isJSONBody) && !isHTMLBody {
+					srv.MCPConfidence = types.ConfidenceUnverifiableProtected
+					srv.TransportSecurity = s.security
+					srv.EndpointPath = path
+					return srv, nil
+				}
+				continue
 			}
-			continue
-		}
 
-		if err != nil {
-			continue
-		}
+			if err != nil {
+				// Transport or TLS failure on this scheme means other paths on the same scheme will fail too.
+				break
+			}
 
-		// Layer 1 Verification: Valid JSON-RPC 2.0 response with valid ID
-		var rpcResp JSONRPCResponse
-		if err := json.Unmarshal(respBody, &rpcResp); err != nil {
-			continue
-		}
+			// Layer 1 Verification: Valid JSON-RPC 2.0 response with valid ID.
+			var rpcResp JSONRPCResponse
+			if err := json.Unmarshal(respBody, &rpcResp); err != nil {
+				continue
+			}
 
-		if rpcResp.JSONRPC != "2.0" || rpcResp.ID == nil {
-			continue
-		}
+			if rpcResp.JSONRPC != "2.0" || rpcResp.ID == nil {
+				continue
+			}
 
-		// Layer 2 Verification: Check for MCP-specific required fields in result
-		if len(rpcResp.Result) == 0 {
-			continue
-		}
+			// Layer 2 Verification: Check for MCP-specific required fields in result.
+			if len(rpcResp.Result) == 0 {
+				continue
+			}
 
-		var initResult MCPInitializeResult
-		if err := json.Unmarshal(rpcResp.Result, &initResult); err != nil {
-			continue
-		}
+			var initResult MCPInitializeResult
+			if err := json.Unmarshal(rpcResp.Result, &initResult); err != nil {
+				continue
+			}
 
-		// Check presence of protocolVersion or capabilities
-		hasProto := strings.TrimSpace(initResult.ProtocolVersion) != ""
-		hasCaps := initResult.Capabilities != nil
+			hasProto := strings.TrimSpace(initResult.ProtocolVersion) != ""
+			hasCaps := initResult.Capabilities != nil
+			if !hasProto && !hasCaps {
+				continue
+			}
 
-		if !hasProto && !hasCaps {
-			continue
-		}
+			srv.MCPConfidence = types.ConfidenceLikely
+			srv.TransportSecurity = s.security
+			srv.EndpointPath = path
+			srv.ProtocolVersion = initResult.ProtocolVersion
+			srv.ServerName = initResult.ServerInfo.Name
+			if srv.ProtocolVersion == "" {
+				srv.ProtocolVersion = "2024-11-05"
+			}
 
-		// Passed Layer 1 + Layer 2 -> Likely MCP Server
-		srv.MCPConfidence = types.ConfidenceLikely
-		srv.TransportSecurity = s.security
-		srv.ProtocolVersion = initResult.ProtocolVersion
-		srv.ServerName = initResult.ServerInfo.Name
-		if srv.ProtocolVersion == "" {
-			srv.ProtocolVersion = "2024-11-05"
-		}
-
-		// Layer 3 Probe: Send secondary method (`tools/list`) to cross-confirm protocol consistency
-		toolsReq := JSONRPCRequest{
-			JSONRPC: "2.0",
-			ID:      2,
-			Method:  "tools/list",
-		}
-		toolsURL := fmt.Sprintf("%s://%s:%d/", s.scheme, target.IP, target.Port)
-		toolsRespBody, toolsErr := d.sendJSONRPC(ctx, toolsURL, toolsReq)
-		if toolsErr == nil {
-			var toolsRPCResp JSONRPCResponse
-			if err := json.Unmarshal(toolsRespBody, &toolsRPCResp); err == nil {
-				if toolsRPCResp.JSONRPC == "2.0" && (toolsRPCResp.Result != nil || toolsRPCResp.Error != nil) {
-					srv.MCPConfidence = types.ConfidenceConfirmed
-					if len(toolsRPCResp.Result) > 0 {
-						srv.DangerousParams = extractDangerousParameters(toolsRespBody)
-						srv.ToolDefinitionHash = computeToolDefinitionHash(toolsRespBody)
+			// Layer 3 Probe: Send secondary method (tools/list) to confirm protocol consistency.
+			toolsReq := JSONRPCRequest{
+				JSONRPC: "2.0",
+				ID:      2,
+				Method:  "tools/list",
+			}
+			toolsURL := buildEndpointURL(s.scheme, target.IP, target.Port, path)
+			toolsRespBody, _, toolsErr := d.sendJSONRPC(ctx, toolsURL, toolsReq, sessionID)
+			if toolsErr == nil {
+				var toolsRPCResp JSONRPCResponse
+				if err := json.Unmarshal(toolsRespBody, &toolsRPCResp); err == nil {
+					if toolsRPCResp.JSONRPC == "2.0" && (toolsRPCResp.Result != nil || toolsRPCResp.Error != nil) {
+						srv.MCPConfidence = types.ConfidenceConfirmed
+						if len(toolsRPCResp.Result) > 0 {
+							srv.DangerousParams = extractDangerousParameters(toolsRespBody)
+							srv.PoisoningFindings = DetectToolPoisoning(toolsRespBody)
+							srv.ToolDefinitionHash = computeToolDefinitionHash(toolsRespBody)
+						}
 					}
 				}
 			}
-		}
 
-		return srv, nil
+			return srv, nil
+		}
 	}
 
 	return srv, nil
 }
 
-// DetectBatch evaluates a list of open ports concurrently.
+// DetectBatch evaluates a list of open ports concurrently with bounded parallelism.
 func (d *Detector) DetectBatch(ctx context.Context, openPorts []types.OpenPort) ([]types.DiscoveredServer, error) {
 	if len(openPorts) == 0 {
 		return []types.DiscoveredServer{}, nil
 	}
 
 	results := make([]types.DiscoveredServer, len(openPorts))
+	sem := make(chan struct{}, maxDetectConcurrency)
 	var wg sync.WaitGroup
 
 	for i, port := range openPorts {
+		sem <- struct{}{}
 		wg.Add(1)
 		go func(idx int, target types.OpenPort) {
-			defer wg.Done()
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
 			srv, _ := d.DetectPort(ctx, target)
 			results[idx] = srv
 		}(i, port)
@@ -509,10 +552,10 @@ func (d *Detector) DetectBatch(ctx context.Context, openPorts []types.OpenPort) 
 }
 
 // sendJSONRPC constructs and sends an HTTP POST JSON-RPC request with strict timeouts.
-func (d *Detector) sendJSONRPC(ctx context.Context, url string, payload JSONRPCRequest) ([]byte, error) {
+func (d *Detector) sendJSONRPC(ctx context.Context, url string, payload JSONRPCRequest, sessionID string) ([]byte, string, error) {
 	reqData, err := json.Marshal(payload)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, d.timeout)
@@ -520,35 +563,38 @@ func (d *Detector) sendJSONRPC(ctx context.Context, url string, payload JSONRPCR
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(reqData))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "github.com/kuldeep-poonia/mcpscan/1.0.0")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("User-Agent", "mcpscan/1.3.0")
+	if sessionID != "" {
+		req.Header.Set("Mcp-Session-Id", sessionID)
+	}
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		limitedReader := io.LimitReader(resp.Body, maxResponseBodySize)
 		bodyBytes, _ := io.ReadAll(limitedReader)
-		return nil, &HandshakeAuthError{
+		return nil, "", &HandshakeAuthError{
 			StatusCode: resp.StatusCode,
 			Header:     resp.Header,
 			Body:       bodyBytes,
 		}
 	}
 
-	// Limit reader size to defend against response bombs
 	limitedReader := io.LimitReader(resp.Body, maxResponseBodySize)
 	bodyBytes, err := io.ReadAll(limitedReader)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	return bodyBytes, nil
+	unwrapped := ExtractJSONRPCBody(bodyBytes, resp.Header.Get("Content-Type"))
+	return unwrapped, resp.Header.Get("Mcp-Session-Id"), nil
 }
