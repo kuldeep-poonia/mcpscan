@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // TestStorage_WriteAndReadIntegrity asserts 100% write and read integrity of scan data in SQLite.

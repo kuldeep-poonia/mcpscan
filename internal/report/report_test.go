@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 func TestReport_TableFormat(t *testing.T) {

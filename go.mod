@@ -1,4 +1,4 @@
-module mcpscan
+module github.com/kuldeep-poonia/mcpscan
 
 go 1.25.0
 

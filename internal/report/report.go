@@ -8,7 +8,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // Standard limitation disclosure notice mandatory on all reports per Architecture spec.

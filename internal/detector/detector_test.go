@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // TestTruePositiveRate verifies detection accuracy across 4 distinct valid MCP server fixtures (>= 95% threshold).

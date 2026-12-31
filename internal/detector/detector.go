@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // Maximum response body size (1MB) to defend against memory exhaustion bombs.
@@ -525,7 +525,7 @@ func (d *Detector) sendJSONRPC(ctx context.Context, url string, payload JSONRPCR
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "mcpscan/1.0.0")
+	req.Header.Set("User-Agent", "github.com/kuldeep-poonia/mcpscan/1.0.0")
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {

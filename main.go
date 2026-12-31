@@ -7,13 +7,13 @@ import (
 	"os"
 	"time"
 
-	"mcpscan/internal/auth"
-	"mcpscan/internal/detector"
-	"mcpscan/internal/report"
-	"mcpscan/internal/scanner"
-	"mcpscan/internal/stdioscanner"
-	"mcpscan/internal/storage"
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/internal/auth"
+	"github.com/kuldeep-poonia/mcpscan/internal/detector"
+	"github.com/kuldeep-poonia/mcpscan/internal/report"
+	"github.com/kuldeep-poonia/mcpscan/internal/scanner"
+	"github.com/kuldeep-poonia/mcpscan/internal/stdioscanner"
+	"github.com/kuldeep-poonia/mcpscan/internal/storage"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 	"runtime"
 )
 

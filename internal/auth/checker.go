@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // Maximum response body size (1MB) to defend against memory exhaustion bombs.
@@ -95,7 +95,7 @@ func (c *Checker) CheckAuth(ctx context.Context, server types.DiscoveredServer) 
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "mcpscan/1.0.0")
+	req.Header.Set("User-Agent", "github.com/kuldeep-poonia/mcpscan/1.0.0")
 
 	// Execute EXACTLY ONE unauthenticated HTTP request
 	resp, err := c.httpClient.Do(req)

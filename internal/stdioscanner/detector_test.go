@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // TestStdioDetector_ThreeLayerVerification tests the complete 3-layer detection pipeline.

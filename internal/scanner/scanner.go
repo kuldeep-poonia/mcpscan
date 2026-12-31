@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 const DefaultMaxHostCap = 1024

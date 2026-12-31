@@ -14,7 +14,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // Storage handles reading and writing scan results to an embedded SQLite database.

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // StdioDetector discovers and validates stdio MCP server configurations across known AI tools.

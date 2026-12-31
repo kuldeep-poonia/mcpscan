@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // TestAuthClassificationAccuracy evaluates classification accuracy across 9 distinct server fixtures (>= 98% threshold).

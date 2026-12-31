@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"mcpscan/pkg/types"
+	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
 // TestResolveTargets_CIDRExpansion verifies 100% correctness of CIDR expansion to IP list.
