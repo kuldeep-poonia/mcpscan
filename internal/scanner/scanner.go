@@ -148,9 +148,9 @@ func (s *Scanner) expandCIDR(ipNet *net.IPNet) ([]string, error) {
 	}
 
 	var ips []string
-	for i := start; i <= end; i++ {
+	for i := uint64(start); i <= uint64(end); i++ {
 		ipBuf := make(net.IP, 4)
-		binary.BigEndian.PutUint32(ipBuf, i)
+		binary.BigEndian.PutUint32(ipBuf, uint32(i))
 		ips = append(ips, ipBuf.String())
 	}
 
@@ -303,7 +303,8 @@ func (s *Scanner) ScanPorts(ctx context.Context, targets []string, ports []int) 
 				}()
 
 				addr := net.JoinHostPort(ip, strconv.Itoa(p))
-				conn, err := net.DialTimeout("tcp", addr, s.config.Timeout)
+				dialer := net.Dialer{Timeout: s.config.Timeout}
+				conn, err := dialer.DialContext(ctx, "tcp", addr)
 				if err == nil {
 					conn.Close()
 					mu.Lock()
