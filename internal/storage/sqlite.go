@@ -30,7 +30,7 @@ func NewStorage(dbPath string) *Storage {
 	return &Storage{dbPath: dbPath}
 }
 
-// // openDB opens an SQLite connection and explicitly enables foreign key constraints.
+// openDB opens an SQLite connection and explicitly enables foreign key constraints.
 func (s *Storage) openDB() (*sql.DB, error) {
 	db, err := sql.Open("sqlite", s.dbPath)
 	if err != nil {
@@ -38,6 +38,7 @@ func (s *Storage) openDB() (*sql.DB, error) {
 	}
 
 	// Hard requirement: PRAGMA foreign_keys = ON must be set per-connection
+	_, _ = db.Exec("PRAGMA busy_timeout = 5000;")
 	if _, err := db.Exec("PRAGMA foreign_keys = ON;"); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("enabling foreign keys: %w", err)
@@ -50,6 +51,8 @@ func (s *Storage) openDB() (*sql.DB, error) {
 	_, _ = db.Exec("ALTER TABLE discovered_servers ADD COLUMN server_name TEXT NOT NULL DEFAULT '';")
 	_, _ = db.Exec("ALTER TABLE discovered_servers ADD COLUMN tool_definition_hash TEXT NOT NULL DEFAULT '';")
 	_, _ = db.Exec("ALTER TABLE stdio_discovered_servers ADD COLUMN config_hash TEXT NOT NULL DEFAULT '';")
+	_, _ = db.Exec("ALTER TABLE discovered_servers ADD COLUMN endpoint_path TEXT NOT NULL DEFAULT '';")
+	_, _ = db.Exec("ALTER TABLE discovered_servers ADD COLUMN poisoning_findings TEXT NOT NULL DEFAULT '[]';")
 
 	return db, nil
 }
@@ -80,7 +83,9 @@ func (s *Storage) InitSchema(ctx context.Context) error {
 		server_name TEXT NOT NULL DEFAULT '',
 		transport TEXT NOT NULL DEFAULT 'http',
 		transport_security TEXT NOT NULL DEFAULT 'not evaluated',
+		endpoint_path TEXT NOT NULL DEFAULT '',
 		dangerous_params TEXT NOT NULL DEFAULT '[]',
+		poisoning_findings TEXT NOT NULL DEFAULT '[]',
 		tool_definition_hash TEXT NOT NULL DEFAULT '',
 		mcp_confidence TEXT NOT NULL,
 		protocol_version TEXT NOT NULL,
@@ -120,6 +125,8 @@ func (s *Storage) InitSchema(ctx context.Context) error {
 	_, _ = db.ExecContext(ctx, "ALTER TABLE discovered_servers ADD COLUMN server_name TEXT NOT NULL DEFAULT '';")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE discovered_servers ADD COLUMN tool_definition_hash TEXT NOT NULL DEFAULT '';")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE stdio_discovered_servers ADD COLUMN config_hash TEXT NOT NULL DEFAULT '';")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE discovered_servers ADD COLUMN endpoint_path TEXT NOT NULL DEFAULT '';")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE discovered_servers ADD COLUMN poisoning_findings TEXT NOT NULL DEFAULT '[]';")
 
 	// Apply file permission hardening
 	s.restrictFilePermissions()
@@ -252,8 +259,8 @@ func (s *Storage) SaveScan(ctx context.Context, record *types.ScanRecord, server
 
 	// 2. Insert discovered servers
 	serverQuery := `
-	INSERT INTO discovered_servers (scan_id, ip, port, server_name, transport, transport_security, dangerous_params, tool_definition_hash, mcp_confidence, protocol_version, auth_status, auth_confidence, risk_level, detected_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+	INSERT INTO discovered_servers (scan_id, ip, port, endpoint_path, server_name, transport, transport_security, dangerous_params, poisoning_findings, tool_definition_hash, mcp_confidence, protocol_version, auth_status, auth_confidence, risk_level, detected_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 	`
 	stmt, err := tx.PrepareContext(ctx, serverQuery)
 	if err != nil {
@@ -275,14 +282,20 @@ func (s *Storage) SaveScan(ctx context.Context, record *types.ScanRecord, server
 		if len(servers[i].DangerousParams) == 0 {
 			dpJSON = []byte("[]")
 		}
+		pfJSON, _ := json.Marshal(servers[i].PoisoningFindings)
+		if len(servers[i].PoisoningFindings) == 0 {
+			pfJSON = []byte("[]")
+		}
 		_, err := stmt.ExecContext(ctx,
 			scanID,
 			servers[i].IP,
 			servers[i].Port,
+			servers[i].EndpointPath,
 			servers[i].ServerName,
 			string(servers[i].Transport),
 			string(servers[i].TransportSecurity),
 			string(dpJSON),
+			string(pfJSON),
 			servers[i].ToolDefinitionHash,
 			string(servers[i].MCPConfidence),
 			servers[i].ProtocolVersion,
@@ -485,7 +498,7 @@ func (s *Storage) GetLastScan(ctx context.Context) (*types.ScanRecord, []types.D
 // getServersForScan queries discovered servers associated with a specific scan ID.
 func (s *Storage) getServersForScan(ctx context.Context, db *sql.DB, record *types.ScanRecord) (*types.ScanRecord, []types.DiscoveredServer, error) {
 	rows, err := db.QueryContext(ctx, `
-	SELECT id, scan_id, ip, port, server_name, transport, transport_security, dangerous_params, tool_definition_hash, mcp_confidence, protocol_version, auth_status, auth_confidence, risk_level, detected_at
+	SELECT id, scan_id, ip, port, endpoint_path, server_name, transport, transport_security, dangerous_params, poisoning_findings, tool_definition_hash, mcp_confidence, protocol_version, auth_status, auth_confidence, risk_level, detected_at
 	FROM discovered_servers
 	WHERE scan_id = ?
 	ORDER BY id ASC;
@@ -498,9 +511,9 @@ func (s *Storage) getServersForScan(ctx context.Context, db *sql.DB, record *typ
 	var servers []types.DiscoveredServer
 	for rows.Next() {
 		var srv types.DiscoveredServer
-		var transportStr, transSecStr, dpStr, mcpConf, authStat, authConf, riskLvl, detTimeStr string
+		var transportStr, transSecStr, dpStr, pfStr, mcpConf, authStat, authConf, riskLvl, detTimeStr string
 
-		if err := rows.Scan(&srv.ID, &srv.ScanID, &srv.IP, &srv.Port, &srv.ServerName, &transportStr, &transSecStr, &dpStr, &srv.ToolDefinitionHash, &mcpConf, &srv.ProtocolVersion, &authStat, &authConf, &riskLvl, &detTimeStr); err != nil {
+		if err := rows.Scan(&srv.ID, &srv.ScanID, &srv.IP, &srv.Port, &srv.EndpointPath, &srv.ServerName, &transportStr, &transSecStr, &dpStr, &pfStr, &srv.ToolDefinitionHash, &mcpConf, &srv.ProtocolVersion, &authStat, &authConf, &riskLvl, &detTimeStr); err != nil {
 			return nil, nil, fmt.Errorf("scanning server row: %w", err)
 		}
 
@@ -516,6 +529,12 @@ func (s *Storage) getServersForScan(ctx context.Context, db *sql.DB, record *typ
 			var dparams []types.DangerousParameter
 			if err := json.Unmarshal([]byte(dpStr), &dparams); err == nil {
 				srv.DangerousParams = dparams
+			}
+		}
+		if strings.TrimSpace(pfStr) != "" && pfStr != "[]" {
+			var pfindings []types.PoisoningFinding
+			if err := json.Unmarshal([]byte(pfStr), &pfindings); err == nil {
+				srv.PoisoningFindings = pfindings
 			}
 		}
 		srv.MCPConfidence = types.MCPConfidence(mcpConf)
