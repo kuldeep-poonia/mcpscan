@@ -1,6 +1,7 @@
 package stdioscanner
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,7 +10,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
+
+const processEnumTimeout = 5 * time.Second
 
 // OSProcessInfo represents a running process observed on the local operating system.
 type OSProcessInfo struct {
@@ -26,11 +30,14 @@ type ProcessMatcher interface {
 // OSProcessMatcher implements ProcessMatcher using non-elevated OS process listing facilities.
 type OSProcessMatcher struct {
 	processes []OSProcessInfo
+	selfPID   int
 }
 
 // NewOSProcessMatcher initializes a process matcher by snapshotting the current OS process table.
 func NewOSProcessMatcher() *OSProcessMatcher {
-	matcher := &OSProcessMatcher{}
+	matcher := &OSProcessMatcher{
+		selfPID: os.Getpid(),
+	}
 	procs, err := enumerateOSProcesses()
 	if err == nil {
 		matcher.processes = procs
@@ -42,10 +49,10 @@ func NewOSProcessMatcher() *OSProcessMatcher {
 func NewStaticProcessMatcher(procs []OSProcessInfo) *OSProcessMatcher {
 	return &OSProcessMatcher{
 		processes: procs,
+		selfPID:   -1,
 	}
 }
 
-// enumerateOSProcesses lists running processes across Windows, Linux, and macOS using non-elevated facilities.
 func enumerateOSProcesses() ([]OSProcessInfo, error) {
 	switch runtime.GOOS {
 	case "windows":
@@ -59,9 +66,11 @@ func enumerateOSProcesses() ([]OSProcessInfo, error) {
 	}
 }
 
-// enumerateWindowsProcesses enumerates processes on Windows via non-elevated CIM query.
 func enumerateWindowsProcesses() ([]OSProcessInfo, error) {
-	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+	ctx, cancel := context.WithTimeout(context.Background(), processEnumTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command",
 		"Get-CimInstance Win32_Process | Select-Object ProcessId, Name, CommandLine | ConvertTo-Json -Compress")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -73,7 +82,6 @@ func enumerateWindowsProcesses() ([]OSProcessInfo, error) {
 		return nil, nil
 	}
 
-	// Handle single process object vs array of processes
 	if strings.HasPrefix(trimmed, "{") {
 		var single OSProcessInfo
 		if err := json.Unmarshal([]byte(trimmed), &single); err != nil {
@@ -89,7 +97,6 @@ func enumerateWindowsProcesses() ([]OSProcessInfo, error) {
 	return procs, nil
 }
 
-// enumerateLinuxProcesses reads process information from /proc filesystem.
 func enumerateLinuxProcesses() ([]OSProcessInfo, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -103,15 +110,14 @@ func enumerateLinuxProcesses() ([]OSProcessInfo, error) {
 		}
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil {
-			continue // Not a PID directory
+			continue
 		}
 
 		cmdlineBytes, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
 		if err != nil {
-			continue // Process exited or access restricted
+			continue
 		}
 
-		// /proc/[pid]/cmdline separates arguments with null bytes \x00
 		cmdline := strings.ReplaceAll(string(cmdlineBytes), "\x00", " ")
 		cmdline = strings.TrimSpace(cmdline)
 		if cmdline == "" {
@@ -131,9 +137,11 @@ func enumerateLinuxProcesses() ([]OSProcessInfo, error) {
 	return procs, nil
 }
 
-// enumerateDarwinProcesses enumerates processes on macOS using standard ps command.
 func enumerateDarwinProcesses() ([]OSProcessInfo, error) {
-	cmd := exec.Command("ps", "-axo", "pid,comm,args")
+	ctx, cancel := context.WithTimeout(context.Background(), processEnumTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "ps", "-axo", "pid,comm,args")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("darwin process enumeration error: %w", err)
@@ -144,7 +152,7 @@ func enumerateDarwinProcesses() ([]OSProcessInfo, error) {
 
 	for i, line := range lines {
 		if i == 0 || strings.TrimSpace(line) == "" {
-			continue // Skip header
+			continue
 		}
 
 		fields := strings.Fields(line)
@@ -170,7 +178,6 @@ func enumerateDarwinProcesses() ([]OSProcessInfo, error) {
 	return procs, nil
 }
 
-// normalizeExecutable cleans executable names (stripping .exe, path prefixes) for comparison.
 func normalizeExecutable(cmd string) string {
 	base := filepath.Base(cmd)
 	base = strings.TrimSuffix(strings.ToLower(base), ".exe")
@@ -186,14 +193,11 @@ func (m *OSProcessMatcher) FindMatch(command string, argsSummary string) (bool, 
 	targetCmd := normalizeExecutable(command)
 	argTokens := strings.Fields(argsSummary)
 
-	// Extract meaningful non-flag argument keywords for alignment (e.g. script name, module name)
 	var keyArgTokens []string
 	for _, tok := range argTokens {
-		// Skip flags (e.g. -y, --port, --api-key=...)
 		if strings.HasPrefix(tok, "-") {
 			continue
 		}
-		// Clean tokens
 		cleaned := strings.Trim(tok, `"'`)
 		if len(cleaned) > 2 {
 			keyArgTokens = append(keyArgTokens, strings.ToLower(filepath.Base(cleaned)))
@@ -201,27 +205,23 @@ func (m *OSProcessMatcher) FindMatch(command string, argsSummary string) (bool, 
 	}
 
 	for _, proc := range m.processes {
-		if proc.CommandLine == "" {
+		if proc.PID == m.selfPID || proc.CommandLine == "" {
 			continue
 		}
 
 		procCmdLineLower := strings.ToLower(proc.CommandLine)
 		procNameLower := strings.ToLower(proc.Name)
 
-		// 1. Check command name alignment
 		cmdMatches := strings.Contains(procCmdLineLower, targetCmd) || strings.Contains(procNameLower, targetCmd)
 		if !cmdMatches {
 			continue
 		}
 
-		// 2. If command is generic runner (node, python, npx, uvx, bun, deno), require args alignment
 		if isGenericRunner(targetCmd) {
 			if len(keyArgTokens) == 0 {
-				// Cannot safely confirm a generic runner with zero distinctive args
 				continue
 			}
 
-			// Must match at least one distinctive argument keyword
 			matchedArg := false
 			for _, keyTok := range keyArgTokens {
 				if strings.Contains(procCmdLineLower, keyTok) {
@@ -236,17 +236,15 @@ func (m *OSProcessMatcher) FindMatch(command string, argsSummary string) (bool, 
 			continue
 		}
 
-		// 3. For specific custom binaries (e.g. my-mcp-server), matching executable is sufficient
 		return true, proc.PID
 	}
 
 	return false, 0
 }
 
-// isGenericRunner identifies generic script/runtime engines that require argument alignment.
 func isGenericRunner(cmd string) bool {
 	switch cmd {
-	case "node", "python", "python3", "npx", "uvx", "uv", "bun", "deno", "ts-node", "ruby", "perl", "powershell", "pwsh", "cmd", "bash", "sh":
+	case "node", "python", "python3", "npx", "uvx", "uv", "bun", "deno", "ts-node", "ruby", "perl", "powershell", "pwsh", "cmd", "bash", "sh", "docker", "java":
 		return true
 	default:
 		return false
