@@ -13,10 +13,10 @@ const MaxConfigFileSize = 5 * 1024 * 1024
 
 // Common errors returned by the config file reader and parser.
 var (
-	ErrFileTooLarge     = errors.New("config file exceeds maximum allowed size of 5MB")
-	ErrInvalidJSON      = errors.New("file content is not valid JSON")
-	ErrMissingRootKey   = errors.New("expected root key not found in config JSON")
-	ErrEmptyConfig      = errors.New("config file contains no server definitions")
+	ErrFileTooLarge   = errors.New("config file exceeds maximum allowed size of 5MB")
+	ErrInvalidJSON    = errors.New("file content is not valid JSON")
+	ErrMissingRootKey = errors.New("expected root key not found in config JSON")
+	ErrEmptyConfig    = errors.New("config file contains no server definitions")
 )
 
 // RawConfigFile represents the expected top-level JSON structure of an AI tool MCP config.
@@ -30,6 +30,7 @@ type RawServerDef struct {
 	Args      []string               `json:"args,omitempty"`
 	Env       map[string]interface{} `json:"env,omitempty"`
 	ServerURL *string                `json:"serverUrl,omitempty"`
+	URL       *string                `json:"url,omitempty"`
 }
 
 // ParsedServerDef represents a sanitized, extracted MCP server definition.
@@ -38,7 +39,7 @@ type ParsedServerDef struct {
 	Command     string
 	ArgsSummary string
 	HasEnvBlock bool
-	IsHTTP      bool // true if serverUrl was defined instead of command
+	IsHTTP      bool
 }
 
 // ReadConfigFile safely reads a config file from disk enforcing the 5MB size limit.
@@ -49,7 +50,6 @@ func ReadConfigFile(path string) ([]byte, error) {
 	}
 	defer file.Close()
 
-	// Enforce 5MB limit plus 1 byte to detect overflow
 	limitedReader := io.LimitReader(file, MaxConfigFileSize+1)
 	data, err := io.ReadAll(limitedReader)
 	if err != nil {
@@ -64,10 +64,9 @@ func ReadConfigFile(path string) ([]byte, error) {
 }
 
 // ParseConfigFile parses raw JSON bytes into sanitized ParsedServerDef records.
-// Guarantees:
-// 1. Command and Args strings are masked immediately during parsing.
-// 2. Env block contents are NEVER stored or recorded — only HasEnvBlock boolean flag is set.
-// 3. serverUrl entries are flagged as IsHTTP to be excluded from stdio detection.
+// Command and Args strings are masked immediately during parsing.
+// Env block contents are never stored or recorded; only HasEnvBlock is set.
+// Entries using serverUrl or url are flagged as IsHTTP to avoid double-counting.
 func ParseConfigFile(data []byte, rootKey string) ([]ParsedServerDef, error) {
 	if len(data) == 0 {
 		return nil, ErrEmptyConfig
@@ -77,13 +76,24 @@ func ParseConfigFile(data []byte, rootKey string) ([]ParsedServerDef, error) {
 		rootKey = "mcpServers"
 	}
 
-	// Parse as generic map first to extract the dynamic rootKey
 	var genericMap map[string]json.RawMessage
 	if err := json.Unmarshal(data, &genericMap); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidJSON, err)
 	}
 
 	rootRaw, ok := genericMap[rootKey]
+	if (!ok || len(rootRaw) == 0) && rootKey == "mcpServers" {
+		if altRaw, altOK := genericMap["servers"]; altOK && len(altRaw) > 0 {
+			rootRaw = altRaw
+			ok = true
+		}
+	}
+	if (!ok || len(rootRaw) == 0) && rootKey == "servers" {
+		if altRaw, altOK := genericMap["mcpServers"]; altOK && len(altRaw) > 0 {
+			rootRaw = altRaw
+			ok = true
+		}
+	}
 	if !ok || len(rootRaw) == 0 {
 		return nil, fmt.Errorf("%w: %q", ErrMissingRootKey, rootKey)
 	}
@@ -103,14 +113,12 @@ func ParseConfigFile(data []byte, rootKey string) ([]ParsedServerDef, error) {
 			ServerName: name,
 		}
 
-		// Check if it's an HTTP transport entry (serverUrl present)
-		if def.ServerURL != nil && *def.ServerURL != "" {
+		if (def.ServerURL != nil && *def.ServerURL != "") || (def.URL != nil && *def.URL != "") {
 			parsed.IsHTTP = true
 			results = append(results, parsed)
 			continue
 		}
 
-		// Stdio transport: extract command and args with immediate secret masking
 		if def.Command != nil {
 			parsed.Command = MaskString(*def.Command)
 		}
@@ -118,7 +126,6 @@ func ParseConfigFile(data []byte, rootKey string) ([]ParsedServerDef, error) {
 			parsed.ArgsSummary = SummarizeArgs(def.Args)
 		}
 
-		// Record presence of env block without storing any keys or values
 		if len(def.Env) > 0 {
 			parsed.HasEnvBlock = true
 		}

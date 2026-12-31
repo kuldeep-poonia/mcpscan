@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -27,10 +28,23 @@ func NewDetector(processMatcher ProcessMatcher) *StdioDetector {
 	}
 }
 
-// DetectLocal scans all registered AI tool configuration files on the local machine.
+// DetectLocal scans all registered global and workspace AI tool configuration files on the local machine.
 func (d *StdioDetector) DetectLocal(ctx context.Context, targetOS string, envGetter func(string) string) ([]types.StdioDiscoveredServer, error) {
 	resolvedPaths := ResolveConfigPaths(targetOS, envGetter)
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		resolvedPaths = append(resolvedPaths, ResolveWorkspaceConfigPaths(cwd)...)
+	}
+	return d.detectFromResolvedPaths(ctx, resolvedPaths)
+}
+
+// DetectWorkspace scans project-level MCP configuration files inside workDir.
+func (d *StdioDetector) DetectWorkspace(ctx context.Context, workDir string) ([]types.StdioDiscoveredServer, error) {
+	return d.detectFromResolvedPaths(ctx, ResolveWorkspaceConfigPaths(workDir))
+}
+
+func (d *StdioDetector) detectFromResolvedPaths(ctx context.Context, resolvedPaths []ResolvedToolPath) ([]types.StdioDiscoveredServer, error) {
 	var allDiscovered []types.StdioDiscoveredServer
+	seenPaths := make(map[string]bool)
 
 	for _, tool := range resolvedPaths {
 		select {
@@ -39,19 +53,22 @@ func (d *StdioDetector) DetectLocal(ctx context.Context, targetOS string, envGet
 		default:
 		}
 
-		// Check if file exists on disk (silently skip if tool not installed)
-		if _, err := os.Stat(tool.Path); os.IsNotExist(err) {
+		cleanPath := filepath.Clean(tool.Path)
+		if seenPaths[cleanPath] {
+			continue
+		}
+		seenPaths[cleanPath] = true
+
+		if _, err := os.Stat(cleanPath); os.IsNotExist(err) {
 			continue
 		}
 
-		// Safely read config file enforcing 5MB limit
-		data, err := ReadConfigFile(tool.Path)
+		data, err := ReadConfigFile(cleanPath)
 		if err != nil {
-			continue // Skip unreadable or oversized files gracefully
+			continue
 		}
 
-		// Run detection layers 1, 2, and 3
-		discovered := d.DetectFromData(tool.ToolName, tool.Path, data, tool.RootKey)
+		discovered := d.DetectFromData(tool.ToolName, cleanPath, data, tool.RootKey)
 		allDiscovered = append(allDiscovered, discovered...)
 	}
 
@@ -65,24 +82,21 @@ func computeStdioConfigHash(command, argsSummary string, hasEnv bool) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// DetectFromData processes raw configuration bytes through detection Layer 1, Layer 2, and Layer 3.
+// DetectFromData processes raw configuration bytes through detection Layers 1, 2, and 3.
 func (d *StdioDetector) DetectFromData(toolName, path string, data []byte, rootKey string) []types.StdioDiscoveredServer {
-	// Layer 1 & 2: Parse and validate schema structure
 	parsedDefs, err := ParseConfigFile(data, rootKey)
 	if err != nil {
-		return nil // Layer 1/2 failed: skip silently
+		return nil
 	}
 
 	var servers []types.StdioDiscoveredServer
 	now := time.Now().UTC()
 
 	for _, def := range parsedDefs {
-		// Hard Rule: Drop HTTP transport entries completely (has serverUrl) to avoid double-counting
 		if def.IsHTTP || def.Command == "" {
 			continue
 		}
 
-		// Layer 2 passed: structurally valid stdio server definition found (ConfidenceLikely)
 		server := types.StdioDiscoveredServer{
 			SourceTool:    toolName,
 			ConfigFile:    path,
@@ -95,7 +109,6 @@ func (d *StdioDetector) DetectFromData(toolName, path string, data []byte, rootK
 			DetectedAt:    now,
 		}
 
-		// Layer 3: Process cross-referencing
 		if d.processMatcher != nil {
 			matched, pid := d.processMatcher.FindMatch(def.Command, def.ArgsSummary)
 			if matched {

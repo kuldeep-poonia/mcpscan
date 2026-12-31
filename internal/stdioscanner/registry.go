@@ -9,38 +9,34 @@ import (
 
 // ToolConfigPath defines a known AI tool and its OS-specific configuration path template.
 type ToolConfigPath struct {
-	ToolName       string // Name of the AI tool (e.g., "Claude Desktop", "Antigravity", "Cursor", "VS Code")
-	OS             string // Target OS: "windows", "darwin", "linux", or "all"
-	RawPathPattern string // OS-specific path template supporting environment variables
-	RootKey        string // Expected JSON root key containing server definitions (e.g., "mcpServers")
+	ToolName       string
+	OS             string
+	RawPathPattern string
+	RootKey        string
 }
 
-// ResolvedToolPath represents a fully resolved configuration path for an AI tool.
+// ResolvedToolPath represents a resolved configuration path for an AI tool.
 type ResolvedToolPath struct {
 	ToolName string
 	Path     string
 	RootKey  string
 }
 
-// DefaultRegistry contains the static, versioned list of known AI tool configuration paths.
-// Strictly locked to the 4 approved tools: Claude Desktop, Antigravity, Cursor, and VS Code.
+// DefaultRegistry contains the versioned list of known AI tool configuration paths across OS platforms.
 var DefaultRegistry = []ToolConfigPath{
-	// --- Claude Desktop ---
-	// VERIFIED: Official Anthropic MCP Documentation (https://modelcontextprotocol.io/quickstart/user)
+	// Claude Desktop
 	{
 		ToolName:       "Claude Desktop",
 		OS:             "windows",
 		RawPathPattern: `"${APPDATA}\Claude\claude_desktop_config.json"`,
 		RootKey:        "mcpServers",
 	},
-	// VERIFIED: Official Anthropic MCP Documentation (https://modelcontextprotocol.io/quickstart/user)
 	{
 		ToolName:       "Claude Desktop",
 		OS:             "darwin",
 		RawPathPattern: "${HOME}/Library/Application Support/Claude/claude_desktop_config.json",
 		RootKey:        "mcpServers",
 	},
-	// VERIFIED: Standard Linux XDG config path for Claude Desktop community packaging
 	{
 		ToolName:       "Claude Desktop",
 		OS:             "linux",
@@ -48,22 +44,39 @@ var DefaultRegistry = []ToolConfigPath{
 		RootKey:        "mcpServers",
 	},
 
-	// --- Cursor ---
-	// INFERRED: unverified, based on Cursor global dotfolder convention (~/.cursor/mcp.json); needs manual confirmation
+	// Claude Code
+	{
+		ToolName:       "Claude Code",
+		OS:             "windows",
+		RawPathPattern: `"${USERPROFILE}\.claude.json"`,
+		RootKey:        "mcpServers",
+	},
+	{
+		ToolName:       "Claude Code",
+		OS:             "darwin",
+		RawPathPattern: "${HOME}/.claude.json",
+		RootKey:        "mcpServers",
+	},
+	{
+		ToolName:       "Claude Code",
+		OS:             "linux",
+		RawPathPattern: "${HOME}/.claude.json",
+		RootKey:        "mcpServers",
+	},
+
+	// Cursor
 	{
 		ToolName:       "Cursor",
 		OS:             "windows",
 		RawPathPattern: `"${USERPROFILE}\.cursor\mcp.json"`,
 		RootKey:        "mcpServers",
 	},
-	// INFERRED: unverified, based on Cursor global dotfolder convention; needs manual confirmation
 	{
 		ToolName:       "Cursor",
 		OS:             "darwin",
 		RawPathPattern: "${HOME}/.cursor/mcp.json",
 		RootKey:        "mcpServers",
 	},
-	// INFERRED: unverified, based on Cursor global dotfolder convention; needs manual confirmation
 	{
 		ToolName:       "Cursor",
 		OS:             "linux",
@@ -71,22 +84,39 @@ var DefaultRegistry = []ToolConfigPath{
 		RootKey:        "mcpServers",
 	},
 
-	// --- Antigravity (Gemini IDE) ---
-	// VERIFIED: Active local system installation verified at %USERPROFILE%\.gemini\antigravity-ide\mcp_config.json
+	// Windsurf
+	{
+		ToolName:       "Windsurf",
+		OS:             "windows",
+		RawPathPattern: `"${USERPROFILE}\.codeium\windsurf\mcp_config.json"`,
+		RootKey:        "mcpServers",
+	},
+	{
+		ToolName:       "Windsurf",
+		OS:             "darwin",
+		RawPathPattern: "${HOME}/.codeium/windsurf/mcp_config.json",
+		RootKey:        "mcpServers",
+	},
+	{
+		ToolName:       "Windsurf",
+		OS:             "linux",
+		RawPathPattern: "${HOME}/.codeium/windsurf/mcp_config.json",
+		RootKey:        "mcpServers",
+	},
+
+	// Antigravity (Gemini IDE)
 	{
 		ToolName:       "Antigravity",
 		OS:             "windows",
 		RawPathPattern: `"${USERPROFILE}\.gemini\antigravity-ide\mcp_config.json"`,
 		RootKey:        "mcpServers",
 	},
-	// INFERRED: unverified, based on Unix $HOME/.gemini convention; needs manual confirmation on macOS
 	{
 		ToolName:       "Antigravity",
 		OS:             "darwin",
 		RawPathPattern: "${HOME}/.gemini/antigravity-ide/mcp_config.json",
 		RootKey:        "mcpServers",
 	},
-	// INFERRED: unverified, based on Unix $HOME/.gemini convention; needs manual confirmation on Linux
 	{
 		ToolName:       "Antigravity",
 		OS:             "linux",
@@ -94,28 +124,76 @@ var DefaultRegistry = []ToolConfigPath{
 		RootKey:        "mcpServers",
 	},
 
-	// --- VS Code ---
-	// VERIFIED: Confirmed via VS Code's own 'MCP: Open User Configuration' command on a real Windows installation.
+	// VS Code
 	{
 		ToolName:       "VS Code",
 		OS:             "windows",
 		RawPathPattern: `"${APPDATA}\Code\User\mcp.json"`,
 		RootKey:        "mcpServers",
 	},
-	// INFERRED: unverified, based on VS Code User data directory convention; needs manual confirmation
 	{
 		ToolName:       "VS Code",
 		OS:             "darwin",
 		RawPathPattern: "${HOME}/Library/Application Support/Code/User/mcp.json",
 		RootKey:        "mcpServers",
 	},
-	// INFERRED: unverified, based on VS Code User data directory convention; needs manual confirmation
 	{
 		ToolName:       "VS Code",
 		OS:             "linux",
 		RawPathPattern: "${HOME}/.config/Code/User/mcp.json",
 		RootKey:        "mcpServers",
 	},
+
+	// Cline (VS Code extension)
+	{
+		ToolName:       "Cline",
+		OS:             "windows",
+		RawPathPattern: `"${APPDATA}\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json"`,
+		RootKey:        "mcpServers",
+	},
+	{
+		ToolName:       "Cline",
+		OS:             "darwin",
+		RawPathPattern: "${HOME}/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+		RootKey:        "mcpServers",
+	},
+	{
+		ToolName:       "Cline",
+		OS:             "linux",
+		RawPathPattern: "${HOME}/.config/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+		RootKey:        "mcpServers",
+	},
+
+	// Zed
+	{
+		ToolName:       "Zed",
+		OS:             "windows",
+		RawPathPattern: `"${APPDATA}\Zed\settings.json"`,
+		RootKey:        "context_servers",
+	},
+	{
+		ToolName:       "Zed",
+		OS:             "darwin",
+		RawPathPattern: "${HOME}/.config/zed/settings.json",
+		RootKey:        "context_servers",
+	},
+	{
+		ToolName:       "Zed",
+		OS:             "linux",
+		RawPathPattern: "${HOME}/.config/zed/settings.json",
+		RootKey:        "context_servers",
+	},
+}
+
+// WorkspaceRegistry lists project-level MCP configuration files relative to a workspace directory.
+var WorkspaceRegistry = []struct {
+	ToolName string
+	RelPath  string
+	RootKey  string
+}{
+	{ToolName: "Project (.mcp.json)", RelPath: ".mcp.json", RootKey: "mcpServers"},
+	{ToolName: "Cursor (Workspace)", RelPath: filepath.Join(".cursor", "mcp.json"), RootKey: "mcpServers"},
+	{ToolName: "VS Code (Workspace)", RelPath: filepath.Join(".vscode", "mcp.json"), RootKey: "servers"},
 }
 
 // ExpandPath expands environment variables in a path pattern using the provided env lookup function.
@@ -125,7 +203,7 @@ func ExpandPath(rawPattern string, envGetter func(string) string) string {
 	return filepath.Clean(expanded)
 }
 
-// ResolveConfigPaths returns the list of resolved configuration paths for the specified OS.
+// ResolveConfigPaths returns the list of resolved global configuration paths for the specified OS.
 func ResolveConfigPaths(targetOS string, envGetter func(string) string) []ResolvedToolPath {
 	if envGetter == nil {
 		envGetter = os.Getenv
@@ -149,5 +227,23 @@ func ResolveConfigPaths(targetOS string, envGetter func(string) string) []Resolv
 		})
 	}
 
+	return results
+}
+
+// ResolveWorkspaceConfigPaths returns project-level MCP config paths inside workDir.
+func ResolveWorkspaceConfigPaths(workDir string) []ResolvedToolPath {
+	workDir = strings.TrimSpace(workDir)
+	if workDir == "" {
+		return nil
+	}
+
+	var results []ResolvedToolPath
+	for _, entry := range WorkspaceRegistry {
+		results = append(results, ResolvedToolPath{
+			ToolName: entry.ToolName,
+			Path:     filepath.Join(workDir, entry.RelPath),
+			RootKey:  entry.RootKey,
+		})
+	}
 	return results
 }
