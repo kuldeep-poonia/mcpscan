@@ -52,8 +52,8 @@ const (
 type TransportSecurity string
 
 const (
-	TransportSecurityPlaintext     TransportSecurity = "plaintext HTTP"
-	TransportSecurityHTTPS         TransportSecurity = "HTTPS"
+	TransportSecurityPlaintext    TransportSecurity = "plaintext HTTP"
+	TransportSecurityHTTPS        TransportSecurity = "HTTPS"
 	TransportSecurityNotEvaluated TransportSecurity = "not evaluated"
 )
 
@@ -69,6 +69,7 @@ type ScanConfig struct {
 	AllowPublic  bool          `json:"allow_public"`
 	Format       string        `json:"format"`
 	IncludeStdio bool          `json:"include_stdio"`
+	FailOn       string        `json:"fail_on,omitempty"`
 }
 
 // ScanRecord represents a single scan invocation stored in SQLite.
@@ -81,11 +82,19 @@ type ScanRecord struct {
 	ToolVersion       string    `json:"tool_version"`
 }
 
-// DangerousParameter represents a tool parameter whose shape accepts unconstrained system-level inputs (commands, paths, queries).
+// DangerousParameter represents a tool parameter whose shape accepts unconstrained system-level inputs.
 type DangerousParameter struct {
 	ToolName  string `json:"tool_name"`
 	ParamName string `json:"param_name"`
 	ParamType string `json:"param_type"`
+}
+
+// PoisoningFinding represents a suspicious prompt injection or tool poisoning pattern in a tool definition.
+type PoisoningFinding struct {
+	ToolName string    `json:"tool_name"`
+	RuleID   string    `json:"rule_id"`
+	Severity RiskLevel `json:"severity"`
+	Evidence string    `json:"evidence"`
 }
 
 // IntegrityStatus represents the cross-scan integrity status of a server's tool definitions or config.
@@ -105,6 +114,7 @@ type DiscoveredServer struct {
 	ScanID             int64                `json:"scan_id"`
 	IP                 string               `json:"ip"`
 	Port               int                  `json:"port"`
+	EndpointPath       string               `json:"endpoint_path,omitempty"`
 	ServerName         string               `json:"server_name,omitempty"`
 	Transport          TransportType        `json:"transport"`
 	TransportSecurity  TransportSecurity    `json:"transport_security"`
@@ -114,6 +124,7 @@ type DiscoveredServer struct {
 	AuthConfidence     AuthConfidence       `json:"auth_confidence"`
 	RiskLevel          RiskLevel            `json:"risk_level"`
 	DangerousParams    []DangerousParameter `json:"dangerous_params,omitempty"`
+	PoisoningFindings  []PoisoningFinding   `json:"poisoning_findings,omitempty"`
 	ToolDefinitionHash string               `json:"tool_definition_hash,omitempty"`
 	IntegrityStatus    IntegrityStatus      `json:"integrity_status,omitempty"`
 	PreviousObservedAt *time.Time           `json:"previous_observed_at,omitempty"`
@@ -145,7 +156,7 @@ type OpenPort struct {
 	Port int    `json:"port"`
 }
 
-// SummaryCounts holds calculated counts across all MCP confidence categories, security risk tiers, and stdio transport findings.
+// SummaryCounts holds calculated counts across MCP confidence categories, security risk tiers, and stdio findings.
 type SummaryCounts struct {
 	Confirmed           int
 	Likely              int
@@ -160,17 +171,19 @@ type SummaryCounts struct {
 	HighRisk            int
 	MediumRisk          int
 	LowRisk             int
-	// Stdio Transport metrics
-	StdioConfirmed int
-	StdioLikely    int
-	StdioTotal     int
+	PoisoningTotal      int
+	StdioConfirmed      int
+	StdioLikely         int
+	StdioTotal          int
 }
 
-// CalculateSummaryCounts evaluates slices of DiscoveredServer (HTTP) and StdioDiscoveredServer (Stdio) records and returns a unified SummaryCounts struct.
+// CalculateSummaryCounts evaluates slices of HTTP and Stdio server records and returns unified counts.
 func CalculateSummaryCounts(httpServers []DiscoveredServer, stdioServers []StdioDiscoveredServer) SummaryCounts {
 	var c SummaryCounts
 
 	for _, s := range httpServers {
+		c.PoisoningTotal += len(s.PoisoningFindings)
+
 		switch s.MCPConfidence {
 		case ConfidenceConfirmed:
 			c.Confirmed++
@@ -223,6 +236,3 @@ func CalculateSummaryCounts(httpServers []DiscoveredServer, stdioServers []Stdio
 
 	return c
 }
-
-
-
