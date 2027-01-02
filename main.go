@@ -23,7 +23,7 @@ import (
 	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
-const Version = "v2.0.0"
+const Version = "v2.0.1"
 
 const DefaultPorts = "3000,5000,8000,8001,8002,8080,8081,8888,9000,9090"
 
