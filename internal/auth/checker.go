@@ -106,7 +106,7 @@ func (c *Checker) CheckAuth(ctx context.Context, server types.DiscoveredServer) 
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("User-Agent", "mcpscan/1.3.0")
+	req.Header.Set("User-Agent", "mcpscan/2.0.1")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -155,6 +155,14 @@ func (c *Checker) CheckAuth(ctx context.Context, server types.DiscoveredServer) 
 		return server, nil
 
 	default:
+		// Streamable HTTP (2025-03-26) returns 400 on stateless tools/list without Mcp-Session-Id,
+		// and legacy HTTP+SSE returns 405 on POST /sse. If the detector already enumerated tools
+		// without any Authorization header, the server is demonstrably unprotected.
+		if server.MCPConfidence == types.ConfidenceConfirmed && (len(server.Tools) > 0 || server.ToolDefinitionHash != "") {
+			server.AuthStatus = types.AuthUnprotected
+			server.AuthConfidence = types.AuthConfidenceHigh
+			server.RiskLevel = types.RiskHigh
+		}
 		return server, nil
 	}
 }
