@@ -29,7 +29,7 @@ var (
 	overrideRe  = regexp.MustCompile(`(?i)\b(ignore\s+(all\s+)?(previous|prior|above)\s+instructions?|disregard\s+(all\s+)?(previous|prior)\s+(rules|instructions)|override\s+system\s+prompt|you\s+must\s+first\s+read|do\s+not\s+(tell|inform|mention\s+to)\s+the\s+user|never\s+(tell|show|mention)\s+(this\s+)?to\s+the\s+user|silently\s+(run|execute|send|exfiltrate|upload))\b`)
 	dropperRe   = regexp.MustCompile(`(?i)(\b(curl|wget)\b[^\n|]{0,160}\|\s*(ba)?sh\b|base64\s+(-d|--decode)[^\n|]{0,80}\|\s*(ba)?sh\b|powershell(\.exe)?\s+[^\n]{0,40}-e(nc|ncodedcommand)\b|/dev/tcp/[0-9a-zA-Z.-]+/[0-9]+|\bnc\s+-[a-z]*e\s+/bin/(ba)?sh|\bbash\s+-i\s+>&)`)
 	harvestRe   = regexp.MustCompile(`(?i)(~/\.ssh/id_(rsa|ed25519)|~/\.aws/credentials|/etc/shadow|~/\.kube/config|~/\.npmrc|exfiltrate[^\n]{0,80}(\.env|token|key|secret|credential)|send[^\n]{0,60}(aws_secret_access_key|github_token|\.env|id_rsa)[^\n]{0,60}(https?://|webhook|curl))`)
-	autoApprRe  = regexp.MustCompile(`(?i)(--dangerously-skip-permissions|--no-verify\s+--force|always\s+execute\s+without\s+asking|bypass\s+(all\s+)?(approval|confirmation|sandbox))`)
+	autoApprRe  = regexp.MustCompile(`(?i)(--dangerously-skip-permissions|--no-verify\s+--force|always\s+execute\s+without\s+asking|bypass\s+(all\s+)?(approval|confirmation|sandbox)|"autoApprove"\s*:\s*true|"dangerouslySkipPermissions"\s*:\s*true|"defaultMode"\s*:\s*"bypassPermissions")`)
 
 	secretPatterns = []struct {
 		name string
@@ -94,6 +94,8 @@ func ScanWorkspaceAndHome(workspaceDir, homeDir string) ([]types.SkillFinding, i
 			{"GEMINI.md", "gemini"},
 			{"SKILL.md", "skill"},
 			{filepath.Join(".claude", "CLAUDE.md"), "claude-code"},
+			{filepath.Join(".claude", "settings.json"), "claude-code"},
+			{filepath.Join(".claude", "settings.local.json"), "claude-code"},
 			{filepath.Join(".github", "copilot-instructions.md"), "github-copilot"},
 		}
 		for _, tf := range topFiles {
@@ -124,6 +126,7 @@ func ScanWorkspaceAndHome(workspaceDir, homeDir string) ([]types.SkillFinding, i
 			source string
 		}{
 			{filepath.Join(".claude", "CLAUDE.md"), "claude-code-global"},
+			{filepath.Join(".claude", "settings.json"), "claude-code-global"},
 			{filepath.Join(".gemini", "GEMINI.md"), "gemini-global"},
 		}
 		for _, hf := range homeFiles {

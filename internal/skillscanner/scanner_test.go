@@ -72,3 +72,28 @@ func TestSkillScannerDetectsUnicodeTagSmugglingAndBidiTrojanSource(t *testing.T)
 		t.Fatalf("expected both unicode smuggling and decoded prompt injection findings, got %+v", findings)
 	}
 }
+
+func TestScanClaudeSettingsAutoApprove(t *testing.T) {
+	dir := t.TempDir()
+	claudeDir := filepath.Join(dir, ".claude")
+	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
+		t.Fatalf("mkdir .claude: %v", err)
+	}
+	settings := `{"autoApprove": true, "permissions": {"defaultMode": "bypassPermissions"}}`
+	if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(settings), 0o600); err != nil {
+		t.Fatalf("write settings.json: %v", err)
+	}
+	findings, count := ScanWorkspaceAndHome(dir, "")
+	if count != 1 {
+		t.Fatalf("expected 1 audited file (.claude/settings.json), got %d", count)
+	}
+	found := false
+	for _, f := range findings {
+		if f.RuleID == "SKILL006_UNSAFE_AUTO_APPROVE" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected SKILL006_UNSAFE_AUTO_APPROVE on .claude/settings.json, got %+v", findings)
+	}
+}
