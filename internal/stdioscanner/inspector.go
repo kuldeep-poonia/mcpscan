@@ -145,8 +145,18 @@ func (ins *StdioInspector) InspectServer(ctx context.Context, srv types.StdioDis
 		return srv, fmt.Errorf("write initialize: %w", err)
 	}
 
-	if _, err := readJSONRPCResponseByID(probeCtx, reader, 1); err != nil {
+	initResp, err := readJSONRPCResponseByID(probeCtx, reader, 1)
+	if err != nil {
 		return srv, fmt.Errorf("initialize handshake failed: %w", err)
+	}
+	var initCaps map[string]interface{}
+	var initEnv struct {
+		Result struct {
+			Capabilities map[string]interface{} `json:"capabilities"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(initResp, &initEnv) == nil {
+		initCaps = initEnv.Result.Capabilities
 	}
 
 	// 2. Send notifications/initialized + tools/list (id: 2)
@@ -164,6 +174,23 @@ func (ins *StdioInspector) InspectServer(ctx context.Context, srv types.StdioDis
 	srv.DangerousParams = detector.ExtractDangerousParameters(toolsResp)
 	srv.PoisoningFindings = detector.DetectToolPoisoning(toolsResp)
 	srv.ToolDefinitionHash = detector.ComputeToolDefinitionHash(toolsResp)
+
+	// 3. Best-effort prompts/list (id: 3) and resources/list (id: 4) when advertised in initialize capabilities.
+	if detector.HasCapability(initCaps, "prompts") {
+		if _, err := io.WriteString(stdinPipe, `{"jsonrpc":"2.0","id":3,"method":"prompts/list"}`+"\n"); err == nil {
+			if pResp, err := readJSONRPCResponseByID(probeCtx, reader, 3); err == nil {
+				srv.PoisoningFindings = append(srv.PoisoningFindings, detector.DetectPromptPoisoning(pResp)...)
+			}
+		}
+	}
+	if detector.HasCapability(initCaps, "resources") {
+		if _, err := io.WriteString(stdinPipe, `{"jsonrpc":"2.0","id":4,"method":"resources/list"}`+"\n"); err == nil {
+			if rResp, err := readJSONRPCResponseByID(probeCtx, reader, 4); err == nil {
+				srv.PoisoningFindings = append(srv.PoisoningFindings, detector.DetectResourceRisks(rResp)...)
+			}
+		}
+	}
+
 	return srv, nil
 }
 

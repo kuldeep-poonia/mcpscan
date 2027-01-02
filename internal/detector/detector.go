@@ -518,6 +518,20 @@ func (d *Detector) DetectPort(ctx context.Context, target types.OpenPort) (types
 				}
 			}
 
+			// Layer 3b: Inspect prompts/list and resources/list surfaces when advertised in initialize capabilities.
+			if HasCapability(initResult.Capabilities, "prompts") {
+				promptsReq := JSONRPCRequest{JSONRPC: "2.0", ID: 3, Method: "prompts/list"}
+				if pBody, _, pErr := d.sendJSONRPC(ctx, toolsURL, promptsReq, sessionID); pErr == nil {
+					srv.PoisoningFindings = append(srv.PoisoningFindings, DetectPromptPoisoning(pBody)...)
+				}
+			}
+			if HasCapability(initResult.Capabilities, "resources") {
+				resourcesReq := JSONRPCRequest{JSONRPC: "2.0", ID: 4, Method: "resources/list"}
+				if rBody, _, rErr := d.sendJSONRPC(ctx, toolsURL, resourcesReq, sessionID); rErr == nil {
+					srv.PoisoningFindings = append(srv.PoisoningFindings, DetectResourceRisks(rBody)...)
+				}
+			}
+
 			return srv, nil
 		}
 

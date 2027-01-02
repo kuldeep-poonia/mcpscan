@@ -242,6 +242,24 @@ func (d *Detector) probeLegacySSE(ctx context.Context, scheme, ip string, port i
 		}
 	}
 
+	// Step 5: Inspect prompts/list and resources/list when advertised in initialize capabilities.
+	if HasCapability(initResult.Capabilities, "prompts") {
+		promptsReq := JSONRPCRequest{JSONRPC: "2.0", ID: 3, Method: "prompts/list"}
+		if inlinePrompts, _, pErr := d.sendJSONRPC(probeCtx, postURL, promptsReq, ""); pErr == nil {
+			if pBody, ok := waitRPCResponse(3, inlinePrompts); ok {
+				srv.PoisoningFindings = append(srv.PoisoningFindings, DetectPromptPoisoning(pBody)...)
+			}
+		}
+	}
+	if HasCapability(initResult.Capabilities, "resources") {
+		resourcesReq := JSONRPCRequest{JSONRPC: "2.0", ID: 4, Method: "resources/list"}
+		if inlineRes, _, rErr := d.sendJSONRPC(probeCtx, postURL, resourcesReq, ""); rErr == nil {
+			if rBody, ok := waitRPCResponse(4, inlineRes); ok {
+				srv.PoisoningFindings = append(srv.PoisoningFindings, DetectResourceRisks(rBody)...)
+			}
+		}
+	}
+
 	return srv, true
 }
 
