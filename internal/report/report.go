@@ -261,6 +261,9 @@ func (r *Reporter) renderTable(w io.Writer, record *types.ScanRecord, httpServer
 	if len(findings.PolicyViolations) > 0 {
 		summary += fmt.Sprintf(" Policy Violations: %d.", len(findings.PolicyViolations))
 	}
+	if len(findings.SkillFindings) > 0 {
+		summary += fmt.Sprintf(" Agent Skill/Rule Findings: %d.", len(findings.SkillFindings))
+	}
 
 	if c.StdioTotal > 0 {
 		summary += fmt.Sprintf(" Stdio: %d confirmed (active process), %d likely (dormant).",

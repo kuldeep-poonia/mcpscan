@@ -125,6 +125,12 @@ func defaultSARIFRules() []sarifRule {
 			ShortDescription: sarifMessage{Text: "MCP server or environment violated declarative Policy-as-Code rules"},
 			DefaultConfig:    sarifRuleConfig{Level: "error"},
 		},
+		{
+			ID:               "MCP010",
+			Name:             "AgentSkillOrRulePoisoning",
+			ShortDescription: sarifMessage{Text: "Malicious instruction, Unicode smuggling, dropper, credential harvest, or hardcoded secret found in AI agent skill/rule file"},
+			DefaultConfig:    sarifRuleConfig{Level: "error"},
+		},
 	}
 }
 
@@ -279,6 +285,17 @@ func (r *Reporter) renderSARIF(w io.Writer, record *types.ScanRecord, httpServer
 			Message: sarifMessage{Text: fmt.Sprintf("[%s] %s", pv.RuleID, pv.Message)},
 			Locations: []sarifLocation{
 				{PhysicalLocation: sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: pv.Target}}},
+			},
+		})
+	}
+
+	for _, sf := range findings.SkillFindings {
+		results = append(results, sarifResult{
+			RuleID:  "MCP010",
+			Level:   riskToSARIFLevel(sf.Severity),
+			Message: sarifMessage{Text: fmt.Sprintf("[%s] (%s) %s", sf.RuleID, sf.Source, sf.Evidence)},
+			Locations: []sarifLocation{
+				{PhysicalLocation: sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: sf.FilePath}}},
 			},
 		})
 	}
