@@ -512,6 +512,7 @@ func (d *Detector) DetectPort(ctx context.Context, target types.OpenPort) (types
 							srv.DangerousParams = extractDangerousParameters(toolsRespBody)
 							srv.PoisoningFindings = DetectToolPoisoning(toolsRespBody)
 							srv.ToolDefinitionHash = computeToolDefinitionHash(toolsRespBody)
+							srv.Tools = ExtractToolSummaries(toolsRespBody)
 						}
 					}
 				}
@@ -597,4 +598,14 @@ func (d *Detector) sendJSONRPC(ctx context.Context, url string, payload JSONRPCR
 
 	unwrapped := ExtractJSONRPCBody(bodyBytes, resp.Header.Get("Content-Type"))
 	return unwrapped, resp.Header.Get("Mcp-Session-Id"), nil
+}
+
+// ExtractDangerousParameters inspects a tools/list JSON-RPC response for unconstrained system-access parameters.
+func ExtractDangerousParameters(respBody []byte) []types.DangerousParameter {
+	return extractDangerousParameters(respBody)
+}
+
+// ComputeToolDefinitionHash calculates a deterministic SHA-256 digest over normalized tool definitions.
+func ComputeToolDefinitionHash(respBody []byte) string {
+	return computeToolDefinitionHash(respBody)
 }
