@@ -77,6 +77,7 @@ type ScanConfig struct {
 	StdioTimeout  time.Duration `json:"stdio_timeout,omitempty"`
 	PushURL       string        `json:"push_url,omitempty"`
 	PushKey       string        `json:"-"`
+	ScanSkills    bool          `json:"scan_skills,omitempty"`
 }
 
 // ScanRecord represents a single scan invocation stored in SQLite.
@@ -166,12 +167,23 @@ type PolicyViolation struct {
 	Message  string    `json:"message"`
 }
 
+// SkillFinding represents a security issue detected in an AI agent instruction, rule, or skill file.
+type SkillFinding struct {
+	FilePath string    `json:"file_path"`
+	Source   string    `json:"source"`
+	RuleID   string    `json:"rule_id"`
+	Severity RiskLevel `json:"severity"`
+	Evidence string    `json:"evidence"`
+	FileHash string    `json:"file_hash,omitempty"`
+}
+
 // SecurityFindings aggregates cross-server, lockfile, and policy-as-code findings for reporting and CI gating.
 type SecurityFindings struct {
 	ToxicFlows       []ToxicFlowFinding `json:"toxic_flows,omitempty"`
 	Shadowing        []ShadowingFinding `json:"tool_shadowing,omitempty"`
 	LockDrifts       []LockfileDrift    `json:"lockfile_drifts,omitempty"`
 	PolicyViolations []PolicyViolation  `json:"policy_violations,omitempty"`
+	SkillFindings    []SkillFinding     `json:"skill_findings,omitempty"`
 }
 
 // IntegrityStatus represents the cross-scan integrity status of a server's tool definitions or config.
