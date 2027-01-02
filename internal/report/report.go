@@ -1,4 +1,4 @@
-// Package report handles formatting and rendering scan results to stdout (table or JSON).
+// Package report handles formatting and rendering scan results to stdout (table, JSON, or SARIF).
 package report
 
 import (
@@ -19,8 +19,9 @@ const LimitationNotice = `
 - Transport Modes: MCPScan audits HTTP/Streamable HTTP network transports (/, /mcp, /sse) and local AI tool stdio configs.
 - Transport Security: Evaluates wire encryption (plaintext HTTP vs HTTPS/TLS presence without certificate chain validation). Plaintext exposure on loopback (127.0.0.1) has lower risk than over routable subnets.
 - Parameter Danger Heuristic: Checks parameter names and unconstrained types in tools/list for system-level access terms (command, path, sql, etc.) without semantic LLM analysis.
-- Tool Poisoning Heuristic: Scans tool descriptions and input schemas for hidden instruction tags, prompt overrides, concealment directives, and sensitive file references offline.
-- Tool & Config Integrity: Compares canonical hashes of tool definitions and stdio configs across scans. For HTTP, port reuse by a different server (changed serverInfo.name) is flagged as 'replaced' rather than 'modified'.
+- Tool Poisoning Heuristic: Scans tool descriptions and input schemas for hidden instruction tags, Unicode smuggling, prompt overrides, concealment directives, and sensitive file references offline.
+- Cross-Server Analysis: Infers Toxic Flows (Lethal Trifecta, Source->Sink exfiltration, Untrusted->CodeExec) and Tool Shadowing across discovered HTTP and Stdio servers.
+- Tool & Config Integrity: Compares canonical hashes of tool definitions and stdio configs across scans and optional mcpscan.lock baselines.
 - Registry Scope: Stdio inspection checks 8 known AI tools (Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, VS Code, Cline, Zed) plus workspace configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json); no filesystem-wide search.
 - Process Matching: OS process cross-referencing is heuristic/best-effort (non-elevated read-only inspection).
 - Credential Security: Zero environment secrets are stored or logged; CLI arguments are masked.
@@ -35,6 +36,7 @@ type JSONReportPayload struct {
 	Summary           types.SummaryCounts           `json:"summary"`
 	DiscoveredServers []types.DiscoveredServer      `json:"discovered_servers"`
 	StdioServers      []types.StdioDiscoveredServer `json:"stdio_servers,omitempty"`
+	SecurityFindings  types.SecurityFindings        `json:"security_findings,omitempty"`
 }
 
 // Reporter manages output formatting for scan results.
@@ -42,7 +44,7 @@ type Reporter struct {
 	format string
 }
 
-// NewReporter constructs a Reporter with specified format ("table" or "json").
+// NewReporter constructs a Reporter with specified format ("table", "json", or "sarif").
 func NewReporter(format string) *Reporter {
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format != "json" && format != "sarif" {
@@ -53,17 +55,22 @@ func NewReporter(format string) *Reporter {
 
 // Render writes formatted scan results and limitation disclosure to w.
 func (r *Reporter) Render(w io.Writer, record *types.ScanRecord, httpServers []types.DiscoveredServer, stdioServers []types.StdioDiscoveredServer) error {
+	return r.RenderWithFindings(w, record, httpServers, stdioServers, types.SecurityFindings{})
+}
+
+// RenderWithFindings writes formatted scan results including cross-server, lockfile, and policy findings.
+func (r *Reporter) RenderWithFindings(w io.Writer, record *types.ScanRecord, httpServers []types.DiscoveredServer, stdioServers []types.StdioDiscoveredServer, findings types.SecurityFindings) error {
 	switch r.format {
 	case "json":
-		return r.renderJSON(w, record, httpServers, stdioServers)
+		return r.renderJSON(w, record, httpServers, stdioServers, findings)
 	case "sarif":
-		return r.renderSARIF(w, record, httpServers, stdioServers)
+		return r.renderSARIF(w, record, httpServers, stdioServers, findings)
 	default:
-		return r.renderTable(w, record, httpServers, stdioServers)
+		return r.renderTable(w, record, httpServers, stdioServers, findings)
 	}
 }
 
-func (r *Reporter) renderTable(w io.Writer, record *types.ScanRecord, httpServers []types.DiscoveredServer, stdioServers []types.StdioDiscoveredServer) error {
+func (r *Reporter) renderTable(w io.Writer, record *types.ScanRecord, httpServers []types.DiscoveredServer, stdioServers []types.StdioDiscoveredServer, findings types.SecurityFindings) error {
 	if _, err := io.WriteString(w, LimitationNotice+"\n"); err != nil {
 		return err
 	}
@@ -197,6 +204,38 @@ func (r *Reporter) renderTable(w io.Writer, record *types.ScanRecord, httpServer
 		fmt.Fprintln(w, "")
 	}
 
+	if len(findings.ToxicFlows) > 0 {
+		fmt.Fprintln(w, "CROSS-SERVER TOXIC FLOWS (CRITICAL):")
+		for _, tf := range findings.ToxicFlows {
+			fmt.Fprintf(w, "  [%s] (%s) %s\n", tf.Severity, tf.Category, tf.Description)
+		}
+		fmt.Fprintln(w, "")
+	}
+
+	if len(findings.Shadowing) > 0 {
+		fmt.Fprintln(w, "CROSS-SERVER TOOL SHADOWING:")
+		for _, sh := range findings.Shadowing {
+			fmt.Fprintf(w, "  [%s] (%s) %s\n", sh.Severity, sh.Kind, sh.Evidence)
+		}
+		fmt.Fprintln(w, "")
+	}
+
+	if len(findings.LockDrifts) > 0 {
+		fmt.Fprintln(w, "LOCKFILE DRIFT FINDINGS:")
+		for _, dr := range findings.LockDrifts {
+			fmt.Fprintf(w, "  [%s] (%s) %s: %s\n", dr.Severity, dr.Kind, dr.ServerKey, dr.Details)
+		}
+		fmt.Fprintln(w, "")
+	}
+
+	if len(findings.PolicyViolations) > 0 {
+		fmt.Fprintln(w, "POLICY VIOLATIONS:")
+		for _, pv := range findings.PolicyViolations {
+			fmt.Fprintf(w, "  [%s] (%s) %s: %s\n", pv.Severity, pv.RuleID, pv.Target, pv.Message)
+		}
+		fmt.Fprintln(w, "")
+	}
+
 	var summary string
 	if c.Evaluated == 0 {
 		summary = fmt.Sprintf("Scan complete. HTTP: %d confirmed, %d likely, %d unverifiable, %d non-MCP.",
@@ -209,6 +248,18 @@ func (r *Reporter) renderTable(w io.Writer, record *types.ScanRecord, httpServer
 
 	if c.PoisoningTotal > 0 {
 		summary += fmt.Sprintf(" Tool Poisoning: %d finding(s).", c.PoisoningTotal)
+	}
+	if len(findings.ToxicFlows) > 0 {
+		summary += fmt.Sprintf(" Toxic Flows: %d.", len(findings.ToxicFlows))
+	}
+	if len(findings.Shadowing) > 0 {
+		summary += fmt.Sprintf(" Tool Shadowing: %d.", len(findings.Shadowing))
+	}
+	if len(findings.LockDrifts) > 0 {
+		summary += fmt.Sprintf(" Lockfile Drifts: %d.", len(findings.LockDrifts))
+	}
+	if len(findings.PolicyViolations) > 0 {
+		summary += fmt.Sprintf(" Policy Violations: %d.", len(findings.PolicyViolations))
 	}
 
 	if c.StdioTotal > 0 {
@@ -234,7 +285,7 @@ func formatProtectedSummary(total, lowRisk, mediumRisk int) string {
 	return fmt.Sprintf("%d protected [%d LOW risk]", total, lowRisk)
 }
 
-func (r *Reporter) renderJSON(w io.Writer, record *types.ScanRecord, httpServers []types.DiscoveredServer, stdioServers []types.StdioDiscoveredServer) error {
+func (r *Reporter) renderJSON(w io.Writer, record *types.ScanRecord, httpServers []types.DiscoveredServer, stdioServers []types.StdioDiscoveredServer, findings types.SecurityFindings) error {
 	if httpServers == nil {
 		httpServers = []types.DiscoveredServer{}
 	}
@@ -249,21 +300,21 @@ func (r *Reporter) renderJSON(w io.Writer, record *types.ScanRecord, httpServers
 			"Transport Modes: MCPScan audits HTTP/Streamable HTTP network transports (/, /mcp, /sse) and local AI tool stdio configs.",
 			"Transport Security: Evaluates wire encryption (plaintext HTTP vs HTTPS/TLS presence without certificate chain validation). Plaintext exposure on loopback (127.0.0.1) has lower risk than over routable subnets.",
 			"Parameter Danger Heuristic: Checks parameter names and unconstrained types in tools/list for system-level access terms (command, path, sql, etc.) without semantic LLM analysis.",
-			"Tool Poisoning Heuristic: Scans tool descriptions and input schemas for hidden instruction tags, prompt overrides, concealment directives, and sensitive file references offline.",
-			"Tool & Config Integrity: Compares canonical hashes of tool definitions and stdio configs across scans. For HTTP, port reuse by a different server (changed serverInfo.name) is flagged as 'replaced' rather than 'modified'.",
+			"Tool Poisoning Heuristic: Scans tool descriptions and input schemas for hidden instruction tags, Unicode smuggling, prompt overrides, concealment directives, and sensitive file references offline.",
+			"Cross-Server Analysis: Infers Toxic Flows (Lethal Trifecta, Source->Sink exfiltration, Untrusted->CodeExec) and Tool Shadowing across discovered HTTP and Stdio servers.",
+			"Tool & Config Integrity: Compares canonical hashes of tool definitions and stdio configs across scans and optional mcpscan.lock baselines.",
 			"Registry Scope: Stdio inspection checks 8 known AI tools (Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, VS Code, Cline, Zed) plus workspace configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json); no filesystem-wide search.",
 			"Process Matching: OS process cross-referencing is heuristic/best-effort (non-elevated read-only inspection).",
 			"Credential Security: Zero environment secrets are stored or logged; CLI arguments are masked.",
-			"HTTP Confidence Levels: confirmed | likely | unverifiable_protected | none",
-			"Stdio Confidence Levels: confirmed (active process) | likely (configured, dormant)",
 		},
 		ScanMetadata:      record,
 		Summary:           c,
 		DiscoveredServers: httpServers,
 		StdioServers:      stdioServers,
+		SecurityFindings:  findings,
 	}
 
-	encoder := json.NewEncoder(w)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(payload)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(payload)
 }
