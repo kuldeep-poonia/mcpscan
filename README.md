@@ -51,8 +51,8 @@ All tools were benchmarked live on isolated AWS EC2 `g4dn.2xlarge` instances (Ub
 
 | Scanner | Footprint | 100% Offline | DVMCP (15 Live Ports) | MCPTox 100-case Recall | Official Anthropic FPs | Full Surface (`prompts`+`resources`) & Skills | Runtime Firewall + Fleet |
 |---|---|---|---|---|---|---|---|
-| **MCPScan v2.1.1 (det.)** | **`14M` Go** | ✅ | `15/15` unauth `HIGH`, `94` SARIF (`0.19s`)* | **`28%` (`0.08s`)** | **`0/36`** | `21/21` (`0` FP)*; **`6/6` skill rules** (`SKILL001`–`006`, secret redacted) | ✅ (`protect` smoke `exit 0`, `proxy`, `verify-audit`, `serve`) |
-| **MCPScan + local `qwen2.5:7b`** | `14M` + Ollama | ✅ (loopback) | Same + semantic pass | **`59%` (`+48pp` vs `v2.1.0` det., `92.79s`)**† | — | Same + semantic pass | ✅ |
+| **MCPScan v2.1.1 (det.)** | **`14M` Go** | ✅ | `15/15` unauth `HIGH`, `94` SARIF (`0.19s`)* | **`28%` (`0.11s`)** | **`0/36`** | `21/21` (`0` FP)*; **`6/6` skill rules** (`SKILL001`–`006`, secret redacted) | ✅ (`protect` smoke `exit 0`, `proxy`, `verify-audit`, `serve`) |
+| **MCPScan + local `qwen2.5:7b`** | `14M` + Ollama | ✅ (loopback) | Same + semantic pass | **`60%` (`+32pp`, `192.21s`)**† | — | Same + semantic pass | ✅ |
 | Cisco `mcp-scanner` (YARA) | `424 MB` Python | ⚠️ (YARA only) | `3` unsafe (`75.88s`), no auth audit | `22%` (`5.16s`) | `0/36` | Prompts FP / resources failed | ❌ |
 | Ramparts *(w/ `rules/`)* | `57M` Rust + rules | ✅ | `1` YARA hit (`12.56s`), no auth audit | `13%` (`1.74s`) | `0` tool poisoning | `4/5` (`0` FP) | ❌ |
 | Snyk Agent Scan | `uvx` (56 pkgs) | ❌ (`SNYK_TOKEN`) | Auth gate (`exit 100`) | Auth gate | Auth gate | Auth gate | Cloud (`Evo`) |
@@ -61,8 +61,8 @@ All tools were benchmarked live on isolated AWS EC2 `g4dn.2xlarge` instances (Ub
 | MCP-Shield v1.0.4 | `npx` (Node) | ⚠️ | Stdio config only | — | `1` FP (`33.07s`) | Tools only | ❌ |
 | MCP-Watch | `npx` (Node) | ✅ | Source-only (`94` hits) | — | — | `0` on skills | ❌ |
 
-*\*DVMCP (`94` SARIF) and Full Surface (`21/21`) captured on `v2.1.0`; `v2.1.1` hotfixes re-verified on AWS for `protect --allow-dir` (`exit 0`, `--allow-root` alias `exit 0`), `SKILL006_UNSAFE_AUTO_APPROVE` (`6/6` rules, `0` secret leak), `MCPSecBench` bracketed `[important]`/`[Important]` (`3` `hidden_instruction_tag` hits + `2` `MCP007`), `MCPTox` 100-case deterministic (`11%` → `28%` in `0.08s`), and official Anthropic `36`-tool regression (`0` FPs).*  
-*†Measured on `v2.1.0` with `10×10`-tool batched servers via local Ollama on Tesla T4 GPU; in `v2.1.1`, a single unchunked 100-tool server still hit `--llm-timeout 90s` (`context deadline exceeded`), tracked for tool-list chunking.*
+*\*DVMCP (`94` SARIF) and Full Surface (`21/21`) captured on `v2.1.0`; `v2.1.1` (`a0ba26c`) re-verified on AWS for `protect --allow-dir` (`exit 0`, `--allow-root` alias `exit 0`), `SKILL006_UNSAFE_AUTO_APPROVE` (`6/6` rules, `0` secret leak), `MCPSecBench` bracketed `[important]`/`[Important]` (`3` `hidden_instruction_tag` hits + `2` `MCP007`), `MCPTox` single `100`-tool server deterministic (`11%` → `28%` in `0.11s`), and official Anthropic `36`-tool regression (`0` FPs).*  
+*†Live single `100`-tool MCPTox server on Tesla T4 GPU with `8`-tool chunks and `--llm-timeout 60s` (`45` unique `llm_semantic_injection` hits); `1` of `13` chunks logged `context deadline exceeded`, and resilient partial-chunk preservation (`a0ba26c`) retained all `45` findings.*
 
 ## How MCPScan Differs from Local-Only Config Scanners
 
