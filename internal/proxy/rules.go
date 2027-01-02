@@ -147,7 +147,7 @@ func InspectToolCall(pol FirewallPolicy, toolName string, rawArgs json.RawMessag
 	return Decision{Blocked: false}
 }
 
-// RedactSecrets replaces any detected credential patterns in a response payload with [REDACTED:&lt;type&gt;].
+// RedactSecrets replaces any detected credential patterns in a response payload with [REDACTED:<type>].
 func RedactSecrets(payload []byte) ([]byte, bool) {
 	s := string(payload)
 	redacted := false

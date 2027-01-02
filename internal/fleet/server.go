@@ -158,12 +158,12 @@ func (s *Server) handleFleetJSON(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(sum)
 }
 
-var dashboardTmpl = template.Must(template.New("dashboard").Parse(`&lt;!doctype html&gt;
-&lt;html lang=&quot;en&quot;&gt;
-&lt;head&gt;
-&lt;meta charset=&quot;utf-8&quot;&gt;&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,initial-scale=1&quot;&gt;
-&lt;title&gt;MCPScan Fleet Control Plane&lt;/title&gt;
-&lt;style&gt;
+var dashboardTmpl = template.Must(template.New("dashboard").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCPScan Fleet Control Plane</title>
+<style>
 body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:32px;}
 .wrap{max-width:1120px;margin:0 auto;}
 .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;}
@@ -177,25 +177,25 @@ th,td{padding:12px 14px;text-align:left;border-bottom:1px solid #e2e8f0;font-siz
 th{background:#f1f5f9;font-weight:600;}
 .pill{padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;}
 .pill-ok{background:#dcfce7;color:#166534;} .pill-bad{background:#fee2e2;color:#991b1b;}
-&lt;/style&gt;
-&lt;/head&gt;
-&lt;body&gt;
-&lt;div class=&quot;wrap&quot;&gt;
-  &lt;div class=&quot;head&quot;&gt;
-    &lt;div&gt;&lt;h1 style=&quot;margin:0;&quot;&gt;MCPScan Fleet Control Plane&lt;/h1&gt;&lt;div style=&quot;color:#64748b;font-size:13px;&quot;&gt;Zero-Telemetry Self-Hosted AI Tool Security Inventory&lt;/div&gt;&lt;/div&gt;
-    &lt;a class=&quot;btn&quot; href=&quot;/compliance&quot;&gt;SOC2 / ISO-27001 Compliance Report&lt;/a&gt;
-  &lt;/div&gt;
-  &lt;div class=&quot;grid&quot;&gt;
-    &lt;div class=&quot;card&quot;&gt;&lt;div&gt;Endpoints&lt;/div&gt;&lt;div class=&quot;kpi&quot;&gt;{{.TotalMachines}}&lt;/div&gt;&lt;/div&gt;
-    &lt;div class=&quot;card&quot;&gt;&lt;div&gt;Compliant&lt;/div&gt;&lt;div class=&quot;kpi ok&quot;&gt;{{.CompliantMachines}}&lt;/div&gt;&lt;/div&gt;
-    &lt;div class=&quot;card&quot;&gt;&lt;div&gt;At Risk&lt;/div&gt;&lt;div class=&quot;kpi {{if gt .AtRiskMachines 0}}bad{{end}}&quot;&gt;{{.AtRiskMachines}}&lt;/div&gt;&lt;/div&gt;
-    &lt;div class=&quot;card&quot;&gt;&lt;div&gt;Poisoning&lt;/div&gt;&lt;div class=&quot;kpi {{if gt .TotalPoisoning 0}}bad{{end}}&quot;&gt;{{.TotalPoisoning}}&lt;/div&gt;&lt;/div&gt;
-    &lt;div class=&quot;card&quot;&gt;&lt;div&gt;Toxic Flows&lt;/div&gt;&lt;div class=&quot;kpi {{if gt .TotalToxicFlows 0}}bad{{end}}&quot;&gt;{{.TotalToxicFlows}}&lt;/div&gt;&lt;/div&gt;
-    &lt;div class=&quot;card&quot;&gt;&lt;div&gt;Lock Drifts&lt;/div&gt;&lt;div class=&quot;kpi {{if gt .TotalLockDrifts 0}}bad{{end}}&quot;&gt;{{.TotalLockDrifts}}&lt;/div&gt;&lt;/div&gt;
-  &lt;/div&gt;
-  &lt;table&gt;
-    &lt;thead&gt;&lt;tr&gt;&lt;th&gt;Machine ID&lt;/th&gt;&lt;th&gt;OS&lt;/th&gt;&lt;th&gt;HTTP / Stdio&lt;/th&gt;&lt;th&gt;High Risk&lt;/th&gt;&lt;th&gt;Poisoning&lt;/th&gt;&lt;th&gt;Toxic Flows&lt;/th&gt;&lt;th&gt;Shadowing&lt;/th&gt;&lt;th&gt;Lock Drift&lt;/th&gt;&lt;th&gt;Policy&lt;/th&gt;&lt;th&gt;Status&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
-    &lt;tbody&gt;
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div><h1 style="margin:0;">MCPScan Fleet Control Plane</h1><div style="color:#64748b;font-size:13px;">Zero-Telemetry Self-Hosted AI Tool Security Inventory</div></div>
+    <a class="btn" href="/compliance">SOC2 / ISO-27001 Compliance Report</a>
+  </div>
+  <div class="grid">
+    <div class="card"><div>Endpoints</div><div class="kpi">{{.TotalMachines}}</div></div>
+    <div class="card"><div>Compliant</div><div class="kpi ok">{{.CompliantMachines}}</div></div>
+    <div class="card"><div>At Risk</div><div class="kpi {{if gt .AtRiskMachines 0}}bad{{end}}">{{.AtRiskMachines}}</div></div>
+    <div class="card"><div>Poisoning</div><div class="kpi {{if gt .TotalPoisoning 0}}bad{{end}}">{{.TotalPoisoning}}</div></div>
+    <div class="card"><div>Toxic Flows</div><div class="kpi {{if gt .TotalToxicFlows 0}}bad{{end}}">{{.TotalToxicFlows}}</div></div>
+    <div class="card"><div>Lock Drifts</div><div class="kpi {{if gt .TotalLockDrifts 0}}bad{{end}}">{{.TotalLockDrifts}}</div></div>
+  </div>
+  <table>
+    <thead><tr><th>Machine ID</th><th>OS</th><th>HTTP / Stdio</th><th>High Risk</th><th>Poisoning</th><th>Toxic Flows</th><th>Shadowing</th><th>Lock Drift</th><th>Policy</th><th>Status</th></tr></thead>
+    <tbody>
     {{range .Machines}}
       <tr>
         <td><strong>{{.MachineID}}</strong></td>
@@ -212,17 +212,17 @@ th{background:#f1f5f9;font-weight:600;}
     {{else}}
       <tr><td colspan="10" style="text-align:center;color:#64748b;">No endpoint reports ingested yet. Run <code>mcpscan scan --include-stdio --push http://HOST:PORT</code>.</td></tr>
     {{end}}
-    &lt;/tbody&gt;
-  &lt;/table&gt;
-&lt;/div&gt;
-&lt;/body&gt;
-&lt;/html&gt;`))
+    </tbody>
+  </table>
+</div>
+</body>
+</html>`))
 
-var complianceTmpl = template.Must(template.New("compliance").Parse(`&lt;!doctype html&gt;
-&lt;html lang=&quot;en&quot;&gt;
-&lt;head&gt;
-&lt;meta charset=&quot;utf-8&quot;&gt;&lt;title&gt;MCPScan Executive Compliance Report&lt;/title&gt;
-&lt;style&gt;
+var complianceTmpl = template.Must(template.New("compliance").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>MCPScan Executive Compliance Report</title>
+<style>
 body{font-family:system-ui,-apple-system,sans-serif;color:#111827;background:#fff;margin:0;padding:36px;}
 .wrap{max-width:960px;margin:0 auto;}
 h1{margin:0 0 6px;} .sub{color:#4b5563;font-size:14px;margin-bottom:24px;}
@@ -231,37 +231,37 @@ th,td{border:1px solid #d1d5db;padding:10px 12px;text-align:left;font-size:13px;
 th{background:#f3f4f6;}
 .pass{color:#15803d;font-weight:700;} .fail{color:#b91c1c;font-weight:700;}
 @media print{body{padding:0;}}
-&lt;/style&gt;
-&lt;/head&gt;
-&lt;body&gt;
-&lt;div class=&quot;wrap&quot;&gt;
-  &lt;h1&gt;AI Tool &amp;amp; MCP Security Compliance Report&lt;/h1&gt;
-  &lt;div class=&quot;sub&quot;&gt;Generated by MCPScan Control Plane at {{.GeneratedAt.Format &quot;2006-01-02 15:04:05 UTC&quot;}} &amp;middot; Mapped to SOC 2, ISO/IEC 27001, and NIST AI RMF&lt;/div&gt;
-  &lt;table&gt;
-    &lt;thead&gt;&lt;tr&gt;&lt;th&gt;Framework Control&lt;/th&gt;&lt;th&gt;Security Requirement&lt;/th&gt;&lt;th&gt;Findings&lt;/th&gt;&lt;th&gt;Status&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
-    &lt;tbody&gt;
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>AI Tool &amp; MCP Security Compliance Report</h1>
+  <div class="sub">Generated by MCPScan Control Plane at {{.GeneratedAt.Format "2006-01-02 15:04:05 UTC"}} &middot; Mapped to SOC 2, ISO/IEC 27001, and NIST AI RMF</div>
+  <table>
+    <thead><tr><th>Framework Control</th><th>Security Requirement</th><th>Findings</th><th>Status</th></tr></thead>
+    <tbody>
       <tr><td>SOC 2 CC6.1 / ISO 27001 A.8.20</td><td>Authenticated &amp; Encrypted MCP Network Transports</td><td>{{.TotalHighRisk}} high-risk / unauthenticated</td><td>{{if eq .TotalHighRisk 0}}<span class="pass">PASS</span>{{else}}<span class="fail">FAIL</span>{{end}}</td></tr>
       <tr><td>NIST AI RMF MANAGE-2.4</td><td>Zero Prompt Injection / Tool Poisoning / Unicode Smuggling</td><td>{{.TotalPoisoning}} finding(s)</td><td>{{if eq .TotalPoisoning 0}}<span class="pass">PASS</span>{{else}}<span class="fail">FAIL</span>{{end}}</td></tr>
       <tr><td>SOC 2 CC6.6 / Data Exfiltration</td><td>No Cross-Server Toxic Data Flows or Tool Shadowing</td><td>{{.TotalToxicFlows}} toxic flow(s), {{.TotalShadowing}} shadowing</td><td>{{if and (eq .TotalToxicFlows 0) (eq .TotalShadowing 0)}}<span class="pass">PASS</span>{{else}}<span class="fail">FAIL</span>{{end}}</td></tr>
       <tr><td>SOC 2 CC7.2 / Supply-Chain Integrity</td><td>Zero Unauthorized Rug-Pull or Lockfile Drift</td><td>{{.TotalLockDrifts}} drift(s)</td><td>{{if eq .TotalLockDrifts 0}}<span class="pass">PASS</span>{{else}}<span class="fail">FAIL</span>{{end}}</td></tr>
       <tr><td>ISO 27001 A.5.1 / Policy Governance</td><td>Declarative Policy-as-Code Compliance</td><td>{{.TotalPolicyViol}} violation(s)</td><td>{{if eq .TotalPolicyViol 0}}<span class="pass">PASS</span>{{else}}<span class="fail">FAIL</span>{{end}}</td></tr>
-    &lt;/tbody&gt;
-  &lt;/table&gt;
-  &lt;h2&gt;Audited Endpoints ({{.TotalMachines}})&lt;/h2&gt;
-  &lt;table&gt;
-    &lt;thead&gt;&lt;tr&gt;&lt;th&gt;Machine ID&lt;/th&gt;&lt;th&gt;OS&lt;/th&gt;&lt;th&gt;Scanned At (UTC)&lt;/th&gt;&lt;th&gt;HTTP / Stdio MCPs&lt;/th&gt;&lt;th&gt;Posture&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
-    &lt;tbody&gt;
+    </tbody>
+  </table>
+  <h2>Audited Endpoints ({{.TotalMachines}})</h2>
+  <table>
+    <thead><tr><th>Machine ID</th><th>OS</th><th>Scanned At (UTC)</th><th>HTTP / Stdio MCPs</th><th>Posture</th></tr></thead>
+    <tbody>
     {{range .Machines}}
       <tr>
         <td>{{.MachineID}}</td><td>{{.OS}}</td><td>{{.ScannedAt.Format "2006-01-02 15:04 UTC"}}</td><td>{{.HTTPCount}} / {{.StdioCount}}</td>
         <td>{{if eq .Status "COMPLIANT"}}<span class="pass">COMPLIANT</span>{{else}}<span class="fail">AT RISK</span>{{end}}</td>
       </tr>
     {{end}}
-    &lt;/tbody&gt;
-  &lt;/table&gt;
-&lt;/div&gt;
-&lt;/body&gt;
-&lt;/html&gt;`))
+    </tbody>
+  </table>
+</div>
+</body>
+</html>`))
 
 func (s *Server) handleDashboardHTML(w http.ResponseWriter, r *http.Request) {
 	sum, err := s.store.Summary(r.Context())
