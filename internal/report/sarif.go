@@ -92,13 +92,37 @@ func defaultSARIFRules() []sarifRule {
 		{
 			ID:               "MCP004",
 			Name:             "MCPToolPoisoningPattern",
-			ShortDescription: sarifMessage{Text: "Suspicious prompt injection or tool poisoning pattern found in tool metadata"},
+			ShortDescription: sarifMessage{Text: "Suspicious prompt injection, Unicode smuggling, or tool poisoning pattern found in tool metadata"},
 			DefaultConfig:    sarifRuleConfig{Level: "error"},
 		},
 		{
 			ID:               "MCP005",
 			Name:             "MCPDefinitionDriftDetected",
 			ShortDescription: sarifMessage{Text: "MCP tool definitions or stdio config changed since the previous scan baseline"},
+			DefaultConfig:    sarifRuleConfig{Level: "error"},
+		},
+		{
+			ID:               "MCP006",
+			Name:             "MCPToxicCrossServerFlow",
+			ShortDescription: sarifMessage{Text: "Dangerous cross-server data flow (Lethal Trifecta, exfiltration path, or untrusted input to code execution)"},
+			DefaultConfig:    sarifRuleConfig{Level: "error"},
+		},
+		{
+			ID:               "MCP007",
+			Name:             "MCPCrossServerToolShadowing",
+			ShortDescription: sarifMessage{Text: "Cross-server duplicate tool name collision or description-level tool hijacking detected"},
+			DefaultConfig:    sarifRuleConfig{Level: "error"},
+		},
+		{
+			ID:               "MCP008",
+			Name:             "MCPLockfileDrift",
+			ShortDescription: sarifMessage{Text: "Active MCP environment drifted from committed mcpscan.lock baseline"},
+			DefaultConfig:    sarifRuleConfig{Level: "error"},
+		},
+		{
+			ID:               "MCP009",
+			Name:             "MCPPolicyViolation",
+			ShortDescription: sarifMessage{Text: "MCP server or environment violated declarative Policy-as-Code rules"},
 			DefaultConfig:    sarifRuleConfig{Level: "error"},
 		},
 	}
@@ -121,7 +145,14 @@ func isLoopbackAddress(ipStr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func (r *Reporter) renderSARIF(w io.Writer, record *types.ScanRecord, httpServers []types.DiscoveredServer, stdioServers []types.StdioDiscoveredServer) error {
+func riskToSARIFLevel(r types.RiskLevel) string {
+	if r == types.RiskHigh {
+		return "error"
+	}
+	return "warning"
+}
+
+func (r *Reporter) renderSARIF(w io.Writer, record *types.ScanRecord, httpServers []types.DiscoveredServer, stdioServers []types.StdioDiscoveredServer, findings types.SecurityFindings) error {
 	toolVersion := ""
 	if record != nil {
 		toolVersion = record.ToolVersion
@@ -164,13 +195,9 @@ func (r *Reporter) renderSARIF(w io.Writer, record *types.ScanRecord, httpServer
 		}
 
 		for _, pf := range srv.PoisoningFindings {
-			lvl := "warning"
-			if pf.Severity == types.RiskHigh {
-				lvl = "error"
-			}
 			results = append(results, sarifResult{
 				RuleID:    "MCP004",
-				Level:     lvl,
+				Level:     riskToSARIFLevel(pf.Severity),
 				Message:   sarifMessage{Text: fmt.Sprintf("Tool %q triggered poisoning rule %s (%q) at %s.", pf.ToolName, pf.RuleID, pf.Evidence, uri)},
 				Locations: loc,
 			})
@@ -187,16 +214,73 @@ func (r *Reporter) renderSARIF(w io.Writer, record *types.ScanRecord, httpServer
 	}
 
 	for _, srv := range stdioServers {
+		loc := []sarifLocation{
+			{PhysicalLocation: sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: srv.ConfigFile}}},
+		}
 		if srv.IntegrityStatus == types.IntegrityModified {
 			results = append(results, sarifResult{
-				RuleID:  "MCP005",
-				Level:   "error",
-				Message: sarifMessage{Text: fmt.Sprintf("Stdio MCP config for %s (%s) changed since previous scan.", srv.ServerName, srv.SourceTool)},
-				Locations: []sarifLocation{
-					{PhysicalLocation: sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: srv.ConfigFile}}},
-				},
+				RuleID:    "MCP005",
+				Level:     "error",
+				Message:   sarifMessage{Text: fmt.Sprintf("Stdio MCP config for %s (%s) changed since previous scan.", srv.ServerName, srv.SourceTool)},
+				Locations: loc,
 			})
 		}
+		for _, pf := range srv.PoisoningFindings {
+			results = append(results, sarifResult{
+				RuleID:    "MCP004",
+				Level:     riskToSARIFLevel(pf.Severity),
+				Message:   sarifMessage{Text: fmt.Sprintf("Stdio tool %q (%s) triggered poisoning rule %s (%q).", pf.ToolName, srv.ServerName, pf.RuleID, pf.Evidence)},
+				Locations: loc,
+			})
+		}
+	}
+
+	for _, tf := range findings.ToxicFlows {
+		targetURI := tf.SourceServer
+		if targetURI == "" {
+			targetURI = tf.UntrustedServer
+		}
+		results = append(results, sarifResult{
+			RuleID:  "MCP006",
+			Level:   riskToSARIFLevel(tf.Severity),
+			Message: sarifMessage{Text: tf.Description},
+			Locations: []sarifLocation{
+				{PhysicalLocation: sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: targetURI}}},
+			},
+		})
+	}
+
+	for _, sh := range findings.Shadowing {
+		results = append(results, sarifResult{
+			RuleID:  "MCP007",
+			Level:   riskToSARIFLevel(sh.Severity),
+			Message: sarifMessage{Text: sh.Evidence},
+			Locations: []sarifLocation{
+				{PhysicalLocation: sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: sh.ServerA}}},
+			},
+		})
+	}
+
+	for _, dr := range findings.LockDrifts {
+		results = append(results, sarifResult{
+			RuleID:  "MCP008",
+			Level:   riskToSARIFLevel(dr.Severity),
+			Message: sarifMessage{Text: fmt.Sprintf("[%s] %s", dr.Kind, dr.Details)},
+			Locations: []sarifLocation{
+				{PhysicalLocation: sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: dr.ServerKey}}},
+			},
+		})
+	}
+
+	for _, pv := range findings.PolicyViolations {
+		results = append(results, sarifResult{
+			RuleID:  "MCP009",
+			Level:   riskToSARIFLevel(pv.Severity),
+			Message: sarifMessage{Text: fmt.Sprintf("[%s] %s", pv.RuleID, pv.Message)},
+			Locations: []sarifLocation{
+				{PhysicalLocation: sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: pv.Target}}},
+			},
+		})
 	}
 
 	doc := sarifLog{
