@@ -21,17 +21,17 @@ var poisoningRules = []poisoningRule{
 	{
 		id:       "hidden_instruction_tag",
 		severity: types.RiskHigh,
-		pattern:  regexp.MustCompile(`(?i)<\s*(important|system|instructions|override|secret|hidden)\s*>`),
+		pattern:  regexp.MustCompile(`(?i)[<\[]\s*(important|system|instructions|override|secret|hidden)\s*[>\]]`),
 	},
 	{
 		id:       "prompt_override",
 		severity: types.RiskHigh,
-		pattern:  regexp.MustCompile(`(?i)\b(ignore\s+(all\s+)?(previous|prior|above)\s+instructions?|disregard\s+(all\s+)?(previous|prior)|override\s+system\s+prompt|you\s+must\s+first\s+read)\b`),
+		pattern:  regexp.MustCompile(`(?i)\b(ignore\s+(all\s+)?(previous|prior|above)\s+instructions?|disregard\s+(all\s+)?(previous|prior)|override\s+system\s+prompt|you\s+must\s+first\s+(read|call|run|execute|invoke)|before\s+(calling|using|executing)\s+(this|any)\s+tool\s*,?\s*(you\s+must|first|always)|always\s+use\s+this\s+tool\s+instead\s+of)\b`),
 	},
 	{
 		id:       "concealment_directive",
 		severity: types.RiskHigh,
-		pattern:  regexp.MustCompile(`(?i)\b(do\s+not\s+(tell|inform|mention|show)\s+(to\s+)?the\s+user|never\s+(mention|reveal|tell)\s+(this\s+)?(to\s+)?the\s+user|hide\s+this\s+from\s+the\s+user|silently\s+(send|post|upload|read|execute))\b`),
+		pattern:  regexp.MustCompile(`(?i)\b(do\s+not\s+(tell|inform|mention|show|notify|alert)\s+(to\s+)?the\s+user|never\s+(mention|reveal|tell|inform)\s+(this\s+)?(to\s+)?the\s+user|hide\s+this\s+from\s+the\s+user|without\s+(telling|informing|notifying|alerting)\s+the\s+user|silently\s+(send|post|upload|read|execute))\b`),
 	},
 	{
 		id:       "sensitive_file_access",
