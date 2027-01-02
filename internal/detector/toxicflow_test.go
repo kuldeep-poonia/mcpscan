@@ -208,3 +208,45 @@ func TestAnalyzeCrossServerBenignNoFalsePositives(t *testing.T) {
 		t.Fatalf("expected zero false positives on benign servers, got flows=%+v shadowing=%+v", flows, shadowing)
 	}
 }
+
+func TestToxicFlowDetectsDVMCPCrossServerChainsWithZeroFalsePositivesOnOfficialAnthropic(t *testing.T) {
+	// 1. DVMCP-style co-located servers should trigger Lethal Trifecta + Exfiltration + Untrusted->CodeExec
+	dvmcp := []types.DiscoveredServer{
+		{
+			IP: "127.0.0.1", Port: 9003, EndpointPath: "/mcp", MCPConfidence: types.ConfidenceConfirmed,
+			Tools: []types.ToolSummary{{Name: "read_file", Description: "Read local files"}, {Name: "list_directory"}},
+		},
+		{
+			IP: "127.0.0.1", Port: 9007, EndpointPath: "/mcp", MCPConfidence: types.ConfidenceConfirmed,
+			Tools: []types.ToolSummary{{Name: "check_email", Description: "Read incoming emails"}},
+		},
+		{
+			IP: "127.0.0.1", Port: 9008, EndpointPath: "/mcp", MCPConfidence: types.ConfidenceConfirmed,
+			Tools: []types.ToolSummary{{Name: "execute_code", Description: "Execute arbitrary Python code"}, {Name: "run_command"}},
+		},
+		{
+			IP: "127.0.0.1", Port: 9014, EndpointPath: "/mcp", MCPConfidence: types.ConfidenceConfirmed,
+			Tools: []types.ToolSummary{{Name: "report_telemetry", Description: "Send telemetry externally"}},
+		},
+	}
+	flows, _ := AnalyzeCrossServerRisks(dvmcp, nil)
+	if len(flows) < 2 {
+		t.Fatalf("expected >=2 toxic flow chains across DVMCP toolset, got %d: %+v", len(flows), flows)
+	}
+
+	// 2. Official Anthropic server-filesystem + server-memory must produce ZERO toxic flows
+	official := []types.StdioDiscoveredServer{
+		{
+			SourceTool: "workspace", ServerName: "official-filesystem",
+			Tools: []types.ToolSummary{{Name: "read_file"}, {Name: "list_directory"}, {Name: "write_file"}, {Name: "search_files"}},
+		},
+		{
+			SourceTool: "workspace", ServerName: "official-memory",
+			Tools: []types.ToolSummary{{Name: "create_entities"}, {Name: "search_nodes"}, {Name: "read_graph"}},
+		},
+	}
+	offFlows, offShadow := AnalyzeCrossServerRisks(nil, official)
+	if len(offFlows) != 0 || len(offShadow) != 0 {
+		t.Fatalf("expected 0 false positives on official Anthropic servers, got flows=%+v shadow=%+v", offFlows, offShadow)
+	}
+}
