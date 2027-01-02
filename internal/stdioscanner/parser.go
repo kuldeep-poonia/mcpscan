@@ -38,6 +38,7 @@ type ParsedServerDef struct {
 	ServerName  string
 	Command     string
 	ArgsSummary string
+	RawArgs     []string `json:"-"`
 	HasEnvBlock bool
 	IsHTTP      bool
 }
@@ -124,6 +125,7 @@ func ParseConfigFile(data []byte, rootKey string) ([]ParsedServerDef, error) {
 		}
 		if len(def.Args) > 0 {
 			parsed.ArgsSummary = SummarizeArgs(def.Args)
+			parsed.RawArgs = append([]string(nil), def.Args...)
 		}
 
 		if len(def.Env) > 0 {
