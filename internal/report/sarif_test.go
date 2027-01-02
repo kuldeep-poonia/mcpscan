@@ -61,8 +61,8 @@ func TestReport_SARIFFormat(t *testing.T) {
 	if len(parsed.Runs) != 1 {
 		t.Fatalf("expected 1 SARIF run, got %d", len(parsed.Runs))
 	}
-	if len(parsed.Runs[0].Tool.Driver.Rules) != 5 {
-		t.Fatalf("expected 5 SARIF rules, got %d", len(parsed.Runs[0].Tool.Driver.Rules))
+	if len(parsed.Runs[0].Tool.Driver.Rules) != 9 {
+		t.Fatalf("expected 9 SARIF rules, got %d", len(parsed.Runs[0].Tool.Driver.Rules))
 	}
 	// Expect MCP001, MCP002, MCP003, MCP004, MCP005 (http), MCP005 (stdio) = 6 results.
 	if len(parsed.Runs[0].Results) != 6 {
