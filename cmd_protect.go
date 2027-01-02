@@ -17,7 +17,8 @@ func runProtectSubcommand(args []string) {
 	configPath := fs.String("config", "", "Explicit MCP config JSON path to wrap (default: auto-discover Cursor/Claude/Windsurf/VS Code)")
 	workspaceDir := fs.String("workspace", "", "Workspace directory to also inspect for .mcp.json / .cursor/mcp.json")
 	auditLog := fs.String("audit-log", protect.DefaultAuditLogPath(), "Path to tamper-evident JSONL audit log for wrapped proxy")
-	allowRoot := fs.String("allow-root", "", "Optional --allow-root directory restriction passed to mcpscan proxy")
+	allowDir := fs.String("allow-dir", "", "Optional --allow-dir directory restriction passed to mcpscan proxy")
+	allowRoot := fs.String("allow-root", "", "Alias for --allow-dir")
 	mcpscanBin := fs.String("mcpscan-bin", "", "Path to mcpscan binary (default: current executable)")
 	dryRun := fs.Bool("dry-run", false, "Preview planned changes without modifying config files")
 	jsonOut := fs.Bool("json", false, "Output results as JSON")
@@ -45,7 +46,7 @@ func runProtectSubcommand(args []string) {
 		WorkspaceDir: ws,
 		McpscanBin:   *mcpscanBin,
 		AuditLogPath: *auditLog,
-		AllowRoot:    *allowRoot,
+		AllowRoot:    firstNonEmpty(*allowDir, *allowRoot),
 		DryRun:       *dryRun,
 	})
 	if err != nil {

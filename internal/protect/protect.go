@@ -244,7 +244,7 @@ func protectFile(cfgPath, mcpscanBin, auditLog, allowRoot string, dryRun bool) (
 
 		wrappedArgs := []string{"proxy", "--audit-log", auditLog}
 		if allowRoot != "" {
-			wrappedArgs = append(wrappedArgs, "--allow-root", allowRoot)
+			wrappedArgs = append(wrappedArgs, "--allow-dir", allowRoot)
 		}
 		wrappedArgs = append(wrappedArgs, "--", cmd)
 		wrappedArgs = append(wrappedArgs, args...)

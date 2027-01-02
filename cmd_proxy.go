@@ -17,6 +17,7 @@ func runProxySubcommand(args []string) {
 	allowTools := proxyCmd.String("allow-tools", "", "Comma-separated allowlist of permitted MCP tool names")
 	denyTools := proxyCmd.String("deny-tools", "", "Comma-separated denylist of blocked MCP tool names")
 	allowDir := proxyCmd.String("allow-dir", "", "Restrict absolute file path arguments to this root directory")
+	allowRootAlias := proxyCmd.String("allow-root", "", "Alias for --allow-dir")
 	auditLog := proxyCmd.String("audit-log", "mcpscan-audit.jsonl", "Path to tamper-evident SHA-256 hash-chained JSONL audit log")
 	blockSecrets := proxyCmd.Bool("block-secrets", true, "Block credential/API-key egress in tool call arguments")
 	redactResp := proxyCmd.Bool("redact-response-secrets", true, "Redact credential patterns from downstream server responses")
@@ -47,7 +48,7 @@ func runProxySubcommand(args []string) {
 	pol := proxy.FirewallPolicy{
 		AllowTools:            splitCSV(*allowTools),
 		DenyTools:             splitCSV(*denyTools),
-		AllowedRootDir:        strings.TrimSpace(*allowDir),
+		AllowedRootDir:        firstNonEmpty(*allowDir, *allowRootAlias),
 		BlockSecretEgress:     *blockSecrets,
 		BlockPathTraversal:    *blockPath,
 		BlockCommandInjection: *blockCmd,
@@ -101,4 +102,13 @@ func splitCSV(s string) []string {
 		}
 	}
 	return out
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
 }

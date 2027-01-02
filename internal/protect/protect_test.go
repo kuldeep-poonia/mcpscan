@@ -84,7 +84,7 @@ func TestProtectIdempotentAndUnprotectPreservesEnv(t *testing.T) {
 		t.Fatalf("env secret was not preserved!")
 	}
 	joined := strings.Join(fsEntry.Args, " ")
-	if !strings.Contains(joined, "proxy --audit-log /tmp/audit.jsonl --allow-root /workspace -- npx -y @modelcontextprotocol/server-filesystem /workspace") {
+	if !strings.Contains(joined, "proxy --audit-log /tmp/audit.jsonl --allow-dir /workspace -- npx -y @modelcontextprotocol/server-filesystem /workspace") {
 		t.Fatalf("unexpected wrapped args: %q", joined)
 	}
 
