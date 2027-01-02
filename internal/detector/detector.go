@@ -520,6 +520,11 @@ func (d *Detector) DetectPort(ctx context.Context, target types.OpenPort) (types
 
 			return srv, nil
 		}
+
+		// Fallback: probe legacy HTTP+SSE transport (GET /sse -> event: endpoint -> POST /messages/?session_id=...)
+		if sseSrv, ok := d.probeLegacySSE(ctx, s.scheme, target.IP, target.Port, s.security); ok {
+			return sseSrv, nil
+		}
 	}
 
 	return srv, nil
@@ -569,7 +574,7 @@ func (d *Detector) sendJSONRPC(ctx context.Context, url string, payload JSONRPCR
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("User-Agent", "mcpscan/1.3.0")
+	req.Header.Set("User-Agent", "mcpscan/2.0.1")
 	if sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", sessionID)
 	}
