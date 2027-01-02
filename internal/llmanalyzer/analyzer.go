@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	defaultLLMTimeout    = 15 * time.Second
+	defaultLLMTimeout    = 60 * time.Second
 	maxLLMResponseBytes  = 256 * 1024
 	maxToolDescChars     = 4000
 	defaultOllamaModel   = "llama3.2"

@@ -25,7 +25,7 @@ import (
 	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
-const Version = "v2.1.0"
+const Version = "v2.1.1"
 
 const DefaultPorts = "3000,5000,8000,8001,8002,8080,8081,8888,9000,9090"
 
@@ -76,6 +76,7 @@ func main() {
 	llmURL := scanCmd.String("llm-url", "", "Opt-in local LLM endpoint for deep semantic poisoning analysis (e.g. http://127.0.0.1:11434 or .../v1/chat/completions)")
 	llmModel := scanCmd.String("llm-model", "llama3.2", "Model name for --llm-url semantic analyzer")
 	llmAllowRemote := scanCmd.Bool("llm-allow-remote", false, "Allow sending tool schemas to a non-loopback --llm-url endpoint (disabled by default for zero-telemetry)")
+	llmTimeout := scanCmd.Duration("llm-timeout", 60*time.Second, "Per-tool request timeout for --llm-url local LLM semantic analyzer")
 	versionFlag := scanCmd.Bool("version", false, "Print MCPScan version and exit")
 
 	scanCmd.Usage = func() {
@@ -173,6 +174,7 @@ func main() {
 			EndpointURL: strings.TrimSpace(*llmURL),
 			Model:       strings.TrimSpace(*llmModel),
 			AllowRemote: *llmAllowRemote,
+			Timeout:     *llmTimeout,
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "LLM analyzer configuration error: %v\n", err)
