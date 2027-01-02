@@ -1,0 +1,103 @@
+name: 'MCPScan Security Audit'
+description: 'Zero-telemetry MCP security scanner: detects shadow MCP servers, tool poisoning, toxic flows, tool shadowing, rug-pull lockfile drift, and policy violations with native GitHub SARIF.'
+author: 'Kuldeep Poonia'
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  target:
+    description: 'Optional target CIDR or IP (leave empty for local/workspace stdio audit)'
+    required: false
+    default: ''
+  include-stdio:
+    description: 'Audit workspace and local AI tool stdio configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json)'
+    required: false
+    default: 'true'
+  policy:
+    description: 'Path to declarative mcpscan.policy.json file'
+    required: false
+    default: ''
+  lockfile:
+    description: 'Path to committed mcpscan.lock baseline for rug-pull and drift verification'
+    required: false
+    default: ''
+  fail-on:
+    description: 'Fail CI (exit code 2) on matching findings: high|poisoning|modified|toxic|shadowing|drift|policy|any'
+    required: false
+    default: 'any'
+  sarif-output:
+    description: 'File path to write SARIF 2.1.0 report for GitHub Code Scanning'
+    required: false
+    default: 'mcpscan.sarif'
+  version:
+    description: 'MCPScan Go version or ref to build/install (default: latest)'
+    required: false
+    default: 'latest'
+
+outputs:
+  sarif-file:
+    description: 'Path to the generated SARIF 2.1.0 report'
+    value: ${{ inputs.sarif-output }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.25'
+
+    - name: Install MCPScan
+      shell: bash
+      run: |
+        if [ -f "go.mod" ] && grep -q "github.com/kuldeep-poonia/mcpscan" go.mod; then
+          go build -o /usr/local/bin/mcpscan .
+        else
+          go install github.com/kuldeep-poonia/mcpscan@${{ inputs.version }}
+          cp "$(go env GOPATH)/bin/mcpscan" /usr/local/bin/mcpscan
+        fi
+
+    - name: Run MCPScan Audit
+      shell: bash
+      run: |
+        ARGS=(scan --format sarif --output /tmp/mcpscan-ci.db)
+        if [ -n "${{ inputs.target }}" ]; then
+          ARGS+=(--target "${{ inputs.target }}")
+        else
+          ARGS+=(--local)
+        fi
+        if [ "${{ inputs.include-stdio }}" = "true" ]; then
+          ARGS+=(--include-stdio)
+        fi
+        if [ -n "${{ inputs.policy }}" ]; then
+          ARGS+=(--policy "${{ inputs.policy }}")
+        fi
+        if [ -n "${{ inputs.lockfile }}" ]; then
+          ARGS+=(--lockfile "${{ inputs.lockfile }}")
+        fi
+        if [ -n "${{ inputs.fail-on }}" ]; then
+          ARGS+=(--fail-on "${{ inputs.fail-on }}")
+        fi
+
+        set +e
+        mcpscan "${ARGS[@]}" > "${{ inputs.sarif-output }}"
+        EXIT_CODE=$?
+        set -e
+        echo "MCPSCAN_EXIT_CODE=${EXIT_CODE}" >> "$GITHUB_ENV"
+        exit 0
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: always() && hashFiles(inputs.sarif-output) != ''
+      uses: github/codeql-action/upload-sarif@v3
+      continue-on-error: true
+      with:
+        sarif_file: ${{ inputs.sarif-output }}
+
+    - name: Enforce Gate Exit Code
+      shell: bash
+      run: |
+        if [ "${MCPSCAN_EXIT_CODE:-0}" != "0" ]; then
+          echo "::error::MCPScan security gate failed with exit code ${MCPSCAN_EXIT_CODE}."
+          exit "${MCPSCAN_EXIT_CODE}"
+        fi
