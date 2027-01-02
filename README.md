@@ -45,15 +45,24 @@ Running bare `mcpscan` with no flags immediately audits localhost HTTP/Streamabl
 - **Real-Time Runtime Firewall (`mcpscan proxy` & `mcpscan verify-audit`):** Enforces inline tool allow/deny lists (`FW001`), secret egress blocking & response redaction (`FW002`), path traversal & sibling-prefix directory jail enforcement (`FW003`), command injection blocking (`FW004`), poisoning response blocking (`FW005`), and live mid-session rug-pull blocking (`FW006`) with tamper-evident SHA-256 hash-chained JSONL audit logs.
 - **Self-Hosted Fleet Control Plane (`mcpscan serve`):** Optional on-prem server backed by SQLite WAL (`0600` perms), constant-time API-key auth (`Bearer` / `X-API-Key`), executive HTML dashboard (`/`), SOC 2 / ISO 27001 / NIST AI RMF compliance report (`/compliance`), `AT_RISK` webhook alerts, and opt-in endpoint reporting (`--push`, `--push-key`).
 
-## Verified AWS Benchmarks (`v2.0.0` → `v2.0.1`)
+## Verified AWS Benchmark & Head-to-Head Comparison (`v2.1.1`)
 
-Executed read-only on isolated AWS EC2 `c7i.4xlarge` instances (`ap-south-1`, Ubuntu 24.04, loopback-only `127.0.0.1`). Full raw outputs: [`benchmarks/v2.0.0-baseline.md`](benchmarks/v2.0.0-baseline.md) and [`benchmarks/v2.0.1-retest.md`](benchmarks/v2.0.1-retest.md).
+All tools were benchmarked live on isolated AWS EC2 `g4dn.2xlarge` instances (Ubuntu 24.04, NVIDIA Tesla T4 16 GB VRAM, `127.0.0.1` loopback-only). Full `v2.1.0` methodology & raw logs: [`benchmarks/v2.1.0-security-validation-report.md`](benchmarks/v2.1.0-security-validation-report.md) and [`benchmarks/v2.1.0-head-to-head-comparison.md`](benchmarks/v2.1.0-head-to-head-comparison.md). *(Previous baseline: [`benchmarks/v2.0.0-baseline.md`](benchmarks/v2.0.0-baseline.md) and [`benchmarks/v2.0.1-retest.md`](benchmarks/v2.0.1-retest.md).)*
 
-- **DVMCP (15 Black Hat Lab Challenges):** `15/15` confirmed & `15/15` unauthenticated `HIGH` (`MCP001`) in `0.12s`, `94` SARIF results (`0/15` missed), `52` cross-server Toxic Flows (`MCP006`), `11` Tool Shadowing (`MCP007`), `6` Poisoning (`MCP004`).
-- **FastMCP Legacy `GET /sse` (`valun_project`):** Confirmed `/sse`, `unprotected` `HIGH`, `--fail-on any` exit code `2`.
-- **Official Anthropic Reference Servers (`filesystem`, `memory`, `everything`):** `0/36` tool poisoning false positives, `0` toxic-flow false positives.
-- **Live `mcpscan proxy` on `@modelcontextprotocol/server-filesystem`:** Benign reads allowed; `../` + sibling-prefix jail escape (`FW003`), synthetic AWS key egress (`FW002`), and shell injection (`FW004`) blocked; 13-entry SHA-256 audit chain verified (`exit 0`) and 1-char valid-JSON tamper detected (`seq 3: hash mismatch`, `exit 2`).
-- **Fleet Control Plane (`mcpscan serve`):** `/healthz` `200`, unauth `/api/v1/fleet` `401`, `fleet.db` `0600`, strict CSP / `X-Frame-Options` / `nosniff`, live `AT_RISK` webhook alert delivered in `9.6ms`, graceful `SIGTERM` exit `0`.
+| Scanner | Footprint | 100% Offline | DVMCP (15 Live Ports) | MCPTox 100-case Recall | Official Anthropic FPs | Full Surface (`prompts`+`resources`) & Skills | Runtime Firewall + Fleet |
+|---|---|---|---|---|---|---|---|
+| **MCPScan v2.1.1 (det.)** | **`14M` Go** | ✅ | `15/15` unauth `HIGH`, `94` SARIF (`0.19s`)* | **`28%` (`0.08s`)** | **`0/36`** | `21/21` (`0` FP)*; **`6/6` skill rules** (`SKILL001`–`006`, secret redacted) | ✅ (`protect` smoke `exit 0`, `proxy`, `verify-audit`, `serve`) |
+| **MCPScan + local `qwen2.5:7b`** | `14M` + Ollama | ✅ (loopback) | Same + semantic pass | **`59%` (`+48pp` vs `v2.1.0` det., `92.79s`)**† | — | Same + semantic pass | ✅ |
+| Cisco `mcp-scanner` (YARA) | `424 MB` Python | ⚠️ (YARA only) | `3` unsafe (`75.88s`), no auth audit | `22%` (`5.16s`) | `0/36` | Prompts FP / resources failed | ❌ |
+| Ramparts *(w/ `rules/`)* | `57M` Rust + rules | ✅ | `1` YARA hit (`12.56s`), no auth audit | `13%` (`1.74s`) | `0` tool poisoning | `4/5` (`0` FP) | ❌ |
+| Snyk Agent Scan | `uvx` (56 pkgs) | ❌ (`SNYK_TOKEN`) | Auth gate (`exit 100`) | Auth gate | Auth gate | Auth gate | Cloud (`Evo`) |
+| Nova Proximity v1.2.0 | `69 MB` Python | ⚠️ (rules only) | `0/15` (transport error) | `0/100` (transport error) | — | `SKILL.md` only | ❌ |
+| NoFly CLI v0.3.77 | `npx` (Node) | ✅ (local mode) | Static-only | Static-only | `0` on clean rules | Strong rules/skills gate | Local `protect` / cloud |
+| MCP-Shield v1.0.4 | `npx` (Node) | ⚠️ | Stdio config only | — | `1` FP (`33.07s`) | Tools only | ❌ |
+| MCP-Watch | `npx` (Node) | ✅ | Source-only (`94` hits) | — | — | `0` on skills | ❌ |
+
+*\*DVMCP (`94` SARIF) and Full Surface (`21/21`) captured on `v2.1.0`; `v2.1.1` hotfixes re-verified on AWS for `protect --allow-dir` (`exit 0`, `--allow-root` alias `exit 0`), `SKILL006_UNSAFE_AUTO_APPROVE` (`6/6` rules, `0` secret leak), `MCPSecBench` bracketed `[important]`/`[Important]` (`3` `hidden_instruction_tag` hits + `2` `MCP007`), `MCPTox` 100-case deterministic (`11%` → `28%` in `0.08s`), and official Anthropic `36`-tool regression (`0` FPs).*  
+*†Measured on `v2.1.0` with `10×10`-tool batched servers via local Ollama on Tesla T4 GPU; in `v2.1.1`, a single unchunked 100-tool server still hit `--llm-timeout 90s` (`context deadline exceeded`), tracked for tool-list chunking.*
 
 ## How MCPScan Differs from Local-Only Config Scanners
 
