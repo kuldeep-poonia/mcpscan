@@ -103,6 +103,7 @@ func (d *StdioDetector) DetectFromData(toolName, path string, data []byte, rootK
 			ServerName:    def.ServerName,
 			Command:       def.Command,
 			ArgsSummary:   def.ArgsSummary,
+			RawArgs:       def.RawArgs,
 			HasEnvBlock:   def.HasEnvBlock,
 			MCPConfidence: types.ConfidenceLikely,
 			ConfigHash:    computeStdioConfigHash(def.Command, def.ArgsSummary, def.HasEnvBlock),
