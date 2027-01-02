@@ -14,16 +14,18 @@ import (
 	"github.com/kuldeep-poonia/mcpscan/internal/auth"
 	"github.com/kuldeep-poonia/mcpscan/internal/detector"
 	"github.com/kuldeep-poonia/mcpscan/internal/fleet"
+	"github.com/kuldeep-poonia/mcpscan/internal/llmanalyzer"
 	"github.com/kuldeep-poonia/mcpscan/internal/lockfile"
 	"github.com/kuldeep-poonia/mcpscan/internal/policy"
 	"github.com/kuldeep-poonia/mcpscan/internal/report"
 	"github.com/kuldeep-poonia/mcpscan/internal/scanner"
+	"github.com/kuldeep-poonia/mcpscan/internal/skillscanner"
 	"github.com/kuldeep-poonia/mcpscan/internal/stdioscanner"
 	"github.com/kuldeep-poonia/mcpscan/internal/storage"
 	"github.com/kuldeep-poonia/mcpscan/pkg/types"
 )
 
-const Version = "v2.0.1"
+const Version = "v2.1.0"
 
 const DefaultPorts = "3000,5000,8000,8001,8002,8080,8081,8888,9000,9090"
 
@@ -42,6 +44,12 @@ func main() {
 		case "serve":
 			runServeSubcommand(os.Args[2:])
 			return
+		case "protect":
+			runProtectSubcommand(os.Args[2:])
+			return
+		case "unprotect":
+			runUnprotectSubcommand(os.Args[2:])
+			return
 		}
 	}
 
@@ -58,12 +66,16 @@ func main() {
 	inspectStdio := scanCmd.Bool("inspect-stdio", false, "Actively probe discovered stdio MCP servers in a scrubbed sandbox for tools/list poisoning & rug-pull hashes")
 	stdioTimeout := scanCmd.Duration("stdio-timeout", 5*time.Second, "Per-server timeout for --inspect-stdio sandboxed probing")
 	allowPublic := scanCmd.Bool("i-understand-the-risk", false, "Allow scanning public non-RFC1918 ranges")
-	failOn := scanCmd.String("fail-on", "", "Exit with code 2 on matching findings (high|poisoning|modified|toxic|shadowing|drift|policy|any)")
+	scanSkills := scanCmd.Bool("scan-skills", false, "Audit local AI agent skill and rule files (.cursorrules, CLAUDE.md, SKILL.md, .windsurfrules, copilot-instructions.md)")
+	failOn := scanCmd.String("fail-on", "", "Exit with code 2 on matching findings (high|poisoning|modified|toxic|shadowing|drift|policy|skills|any)")
 	policyPath := scanCmd.String("policy", "", "Path to declarative mcpscan.policy.json file")
 	lockfilePath := scanCmd.String("lockfile", "", "Path to committed mcpscan.lock baseline for drift verification")
 	writeLockPath := scanCmd.String("write-lock", "", "Write a portable mcpscan.lock baseline from this scan")
 	pushURL := scanCmd.String("push", "", "Opt-in URL of a self-hosted MCPScan Fleet Control Plane to push scan posture (e.g. http://127.0.0.1:8443)")
 	pushKey := scanCmd.String("push-key", "", "API key for --push Fleet Control Plane (defaults to MCPSCAN_PUSH_KEY env)")
+	llmURL := scanCmd.String("llm-url", "", "Opt-in local LLM endpoint for deep semantic poisoning analysis (e.g. http://127.0.0.1:11434 or .../v1/chat/completions)")
+	llmModel := scanCmd.String("llm-model", "llama3.2", "Model name for --llm-url semantic analyzer")
+	llmAllowRemote := scanCmd.Bool("llm-allow-remote", false, "Allow sending tool schemas to a non-loopback --llm-url endpoint (disabled by default for zero-telemetry)")
 	versionFlag := scanCmd.Bool("version", false, "Print MCPScan version and exit")
 
 	scanCmd.Usage = func() {
@@ -75,7 +87,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  mcpscan report --db <path.db> [--format table|json|sarif]\n")
 		fmt.Fprintf(os.Stderr, "  mcpscan proxy [flags] -- <command> [args...]\n")
 		fmt.Fprintf(os.Stderr, "  mcpscan verify-audit --log <mcpscan-audit.jsonl>\n")
-		fmt.Fprintf(os.Stderr, "  mcpscan serve [--listen 127.0.0.1:8443] [--db mcpscan-fleet.db] [--api-key <key>]\n\n")
+		fmt.Fprintf(os.Stderr, "  mcpscan serve [--listen 127.0.0.1:8443] [--db mcpscan-fleet.db] [--api-key <key>]\n")
+		fmt.Fprintf(os.Stderr, "  mcpscan protect [--config PATH] [--allow-root DIR] [--dry-run]\n")
+		fmt.Fprintf(os.Stderr, "  mcpscan unprotect [--config PATH] [--restore-backup] [--dry-run]\n\n")
 		fmt.Fprintf(os.Stderr, "Flags:\n")
 		scanCmd.PrintDefaults()
 	}
@@ -99,6 +113,7 @@ func main() {
 	if zeroArgQuickStart {
 		*local = true
 		*includeStdio = true
+		*scanSkills = true
 	}
 	if *inspectStdio {
 		*includeStdio = true
@@ -128,6 +143,7 @@ func main() {
 		StdioTimeout:  *stdioTimeout,
 		PushURL:       strings.TrimSpace(*pushURL),
 		PushKey:       resolvedPushKey,
+		ScanSkills:    *scanSkills,
 	}
 
 	// Fail fast on invalid policy or lockfile before scanning
@@ -149,6 +165,20 @@ func main() {
 			os.Exit(1)
 		}
 		expectedLock = &lf
+	}
+
+	var semanticAnalyzer *llmanalyzer.Analyzer
+	if strings.TrimSpace(*llmURL) != "" {
+		az, err := llmanalyzer.New(llmanalyzer.Config{
+			EndpointURL: strings.TrimSpace(*llmURL),
+			Model:       strings.TrimSpace(*llmModel),
+			AllowRemote: *llmAllowRemote,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "LLM analyzer configuration error: %v\n", err)
+			os.Exit(1)
+		}
+		semanticAnalyzer = az
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -237,6 +267,36 @@ func main() {
 		}
 	}
 
+	// 5b. Opt-In Local LLM Deep Semantic Analysis
+	if semanticAnalyzer != nil {
+		llmTotal := 0
+		for i := range auditedServers {
+			if len(auditedServers[i].Tools) == 0 {
+				continue
+			}
+			llmFindings, lErr := semanticAnalyzer.AnalyzeTools(ctx, auditedServers[i].Tools)
+			if lErr != nil {
+				logProgress("[!] LLM Semantic Analyzer warning (%s:%d): %v\n", auditedServers[i].IP, auditedServers[i].Port, lErr)
+				continue
+			}
+			auditedServers[i].PoisoningFindings = append(auditedServers[i].PoisoningFindings, llmFindings...)
+			llmTotal += len(llmFindings)
+		}
+		for i := range stdioDiscovered {
+			if len(stdioDiscovered[i].Tools) == 0 {
+				continue
+			}
+			llmFindings, lErr := semanticAnalyzer.AnalyzeTools(ctx, stdioDiscovered[i].Tools)
+			if lErr != nil {
+				logProgress("[!] LLM Semantic Analyzer warning (%s): %v\n", stdioDiscovered[i].ServerName, lErr)
+				continue
+			}
+			stdioDiscovered[i].PoisoningFindings = append(stdioDiscovered[i].PoisoningFindings, llmFindings...)
+			llmTotal += len(llmFindings)
+		}
+		logProgress("[+] LLM Semantic Analyzer: Completed deep inspection (%d semantic finding(s))\n", llmTotal)
+	}
+
 	// 6. Cross-Server Toxic Flow, Tool Shadowing, Lockfile & Policy Evaluation
 	var findings types.SecurityFindings
 	findings.ToxicFlows, findings.Shadowing = detector.AnalyzeCrossServerRisks(auditedServers, stdioDiscovered)
@@ -268,6 +328,14 @@ func main() {
 		if len(findings.PolicyViolations) > 0 {
 			logProgress("[!] Policy Gate: Detected %d policy violation(s)\n", len(findings.PolicyViolations))
 		}
+	}
+
+	if cfg.ScanSkills {
+		cwd, _ := os.Getwd()
+		homeDir, _ := os.UserHomeDir()
+		skillFindings, filesScanned := skillscanner.ScanWorkspaceAndHome(cwd, homeDir)
+		findings.SkillFindings = skillFindings
+		logProgress("[+] Skill & Rules Scanner: Audited %d agent instruction/skill file(s) (%d finding(s))\n", filesScanned, len(skillFindings))
 	}
 
 	// 7. Local SQLite Persistence
@@ -335,7 +403,7 @@ func shouldFailScanWithFindings(failOn string, httpServers []types.DiscoveredSer
 		return false
 	}
 	if failOn == "any" {
-		if len(findings.ToxicFlows) > 0 || len(findings.Shadowing) > 0 || len(findings.LockDrifts) > 0 || len(findings.PolicyViolations) > 0 {
+		if len(findings.ToxicFlows) > 0 || len(findings.Shadowing) > 0 || len(findings.LockDrifts) > 0 || len(findings.PolicyViolations) > 0 || len(findings.SkillFindings) > 0 {
 			return true
 		}
 		for _, s := range httpServers {
@@ -360,6 +428,8 @@ func shouldFailScanWithFindings(failOn string, httpServers []types.DiscoveredSer
 		return len(findings.LockDrifts) > 0
 	case "policy":
 		return len(findings.PolicyViolations) > 0
+	case "skills":
+		return len(findings.SkillFindings) > 0
 	}
 
 	for _, s := range httpServers {
