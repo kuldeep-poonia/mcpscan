@@ -279,10 +279,11 @@ func main() {
 			llmFindings, lErr := semanticAnalyzer.AnalyzeTools(ctx, auditedServers[i].Tools)
 			if lErr != nil {
 				logProgress("[!] LLM Semantic Analyzer warning (%s:%d): %v\n", auditedServers[i].IP, auditedServers[i].Port, lErr)
-				continue
 			}
-			auditedServers[i].PoisoningFindings = append(auditedServers[i].PoisoningFindings, llmFindings...)
-			llmTotal += len(llmFindings)
+			if len(llmFindings) > 0 {
+				auditedServers[i].PoisoningFindings = append(auditedServers[i].PoisoningFindings, llmFindings...)
+				llmTotal += len(llmFindings)
+			}
 		}
 		for i := range stdioDiscovered {
 			if len(stdioDiscovered[i].Tools) == 0 {
@@ -291,10 +292,11 @@ func main() {
 			llmFindings, lErr := semanticAnalyzer.AnalyzeTools(ctx, stdioDiscovered[i].Tools)
 			if lErr != nil {
 				logProgress("[!] LLM Semantic Analyzer warning (%s): %v\n", stdioDiscovered[i].ServerName, lErr)
-				continue
 			}
-			stdioDiscovered[i].PoisoningFindings = append(stdioDiscovered[i].PoisoningFindings, llmFindings...)
-			llmTotal += len(llmFindings)
+			if len(llmFindings) > 0 {
+				stdioDiscovered[i].PoisoningFindings = append(stdioDiscovered[i].PoisoningFindings, llmFindings...)
+				llmTotal += len(llmFindings)
+			}
 		}
 		logProgress("[+] LLM Semantic Analyzer: Completed deep inspection (%d semantic finding(s))\n", llmTotal)
 	}
