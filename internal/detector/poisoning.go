@@ -227,3 +227,44 @@ func truncateEvidence(s string, maxLen int) string {
 	}
 	return s[:maxLen-3] + "..."
 }
+
+// HasCapability reports whether an MCP initialize capabilities map advertises a given capability (e.g. "prompts", "resources").
+func HasCapability(caps map[string]interface{}, key string) bool {
+	if caps == nil {
+		return false
+	}
+	v, ok := caps[key]
+	return ok && v != nil
+}
+
+// scanTextForPoisoning scans a single text surface (tool, prompt, or resource description) for Unicode smuggling and injection patterns.
+func scanTextForPoisoning(label, rawText string) []types.PoisoningFinding {
+	var findings []types.PoisoningFinding
+	seen := make(map[string]bool)
+
+	cleaned, smuggled, smugEvidence := sanitizeInvisibleUnicode(rawText)
+	if smuggled {
+		seen["invisible_unicode_smuggling"] = true
+		findings = append(findings, types.PoisoningFinding{
+			ToolName: label,
+			RuleID:   "invisible_unicode_smuggling",
+			Severity: types.RiskHigh,
+			Evidence: smugEvidence,
+		})
+	}
+
+	for _, rule := range poisoningRules {
+		match := rule.pattern.FindString(cleaned)
+		if match == "" || seen[rule.id] {
+			continue
+		}
+		seen[rule.id] = true
+		findings = append(findings, types.PoisoningFinding{
+			ToolName: label,
+			RuleID:   rule.id,
+			Severity: rule.severity,
+			Evidence: truncateEvidence(match, 64),
+		})
+	}
+	return findings
+}
